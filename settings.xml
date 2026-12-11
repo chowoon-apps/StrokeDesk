@@ -1,0 +1,92 @@
+<?xml version="1.0"?>
+<Settings xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Version>15</Version>
+  <Distance>24</Distance>
+  <Trail>true</Trail>
+  <Rules>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>←</Shape>
+      <Name>뒤로 가기</Name>
+      <Shortcut>Alt+Left</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>→</Shape>
+      <Name>앞으로 가기</Name>
+      <Shortcut>Alt+Right</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>↑</Shape>
+      <Name>새 탭</Name>
+      <Shortcut>Ctrl+T</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>↓→</Shape>
+      <Name>탭 닫기</Name>
+      <Shortcut>Ctrl+W</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>↓←</Shape>
+      <Name>닫은 탭 복구</Name>
+      <Shortcut>Ctrl+Shift+T</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>↑↓</Shape>
+      <Name>새로고침</Name>
+      <Shortcut>F5</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>↑←</Shape>
+      <Name>이전 탭</Name>
+      <Shortcut>Ctrl+Shift+Tab</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>↑→</Shape>
+      <Name>다음 탭</Name>
+      <Shortcut>Ctrl+Tab</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>→↑</Shape>
+      <Name>위로 스크롤</Name>
+      <Shortcut>WheelUp</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>→↓</Shape>
+      <Name>아래로 스크롤</Name>
+      <Shortcut>WheelDown</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>←↑</Shape>
+      <Name>맨 위로</Name>
+      <Shortcut>ScrollTop</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+    <Rule>
+      <App>brave.exe</App>
+      <Shape>←↓</Shape>
+      <Name>맨 아래로</Name>
+      <Shortcut>ScrollBottom</Shortcut>
+      <Enabled>true</Enabled>
+    </Rule>
+  </Rules>
+</Settings>

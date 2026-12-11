@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)'==''">Release</Configuration>
+    <Platform Condition="'$(Platform)'==''">AnyCPU</Platform>
+    <ProjectGuid>{1B0E5D1E-B9C1-4A09-A787-919A55BFE7D8}</ProjectGuid>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>StrokeDesk</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <StartupObject>Program</StartupObject>
+    <ApplicationIcon>assets\pointer.ico</ApplicationIcon>
+    <OutputPath>build\ide\$(Configuration)\</OutputPath>
+    <Optimize Condition="'$(Configuration)'=='Release'">true</Optimize>
+    <DebugSymbols Condition="'$(Configuration)'=='Debug'">true</DebugSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System"/><Reference Include="System.Core"/><Reference Include="System.Xml"/>
+    <Reference Include="System.Drawing"/><Reference Include="System.Windows.Forms"/>
+    <Reference Include="WindowsBase"/><Reference Include="UIAutomationClient"/><Reference Include="UIAutomationTypes"/>
+    <Compile Include="src\Edges.cs"/><Compile Include="src\Editor.cs"/><Compile Include="src\Engine.cs"/><Compile Include="src\Model.cs"/><Compile Include="src\ModelTests.cs"/>
+    <None Include="assets\pointer.ico"/>
+    <None Include="settings.xml"/>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
+  <Target Name="CopyDefaultConfig" AfterTargets="Build" Condition="!Exists('$(TargetDir)settings.xml')">
+    <Copy SourceFiles="settings.xml" DestinationFolder="$(TargetDir)"/>
+  </Target>
+</Project>
