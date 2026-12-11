@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Drawing;
 using System.Collections.Generic;
@@ -47,7 +47,7 @@ class Editor:Form{
     bool loading;
     const string RunPath=@"Software\Microsoft\Windows\CurrentVersion\Run";
     public Editor(Desktop desktop){
-        host=desktop;Ui.Style(this);Text="StrokeDesk 1.9.1 · 설정";ClientSize=new Size(740,490);MinimumSize=new Size(600,360);
+        host=desktop;Ui.Style(this);Text="StrokeDesk 1.9.2 · 설정";ClientSize=new Size(740,490);MinimumSize=new Size(600,360);
         var tabs=new TabControl{Dock=DockStyle.Fill};Controls.Add(tabs);Padding=new Padding(12);
         var gestures=new TabPage("제스처"){BackColor=Color.White,Padding=new Padding(12)};var general=new TabPage("일반 설정"){BackColor=Color.White,Padding=new Padding(16)};tabs.TabPages.Add(gestures);tabs.TabPages.Add(general);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=49,Padding=new Padding(0,5,0,0)};

@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Windows.Forms;
 using System.Threading;
+using System.Text;
 
 static class Native {
     public delegate IntPtr Hook(int code,IntPtr msg,IntPtr data);
@@ -23,10 +24,30 @@ static class Native {
     [DllImport("user32")]public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32",SetLastError=true)]static extern uint SendInput(uint count,Input[] input,int size);
     [StructLayout(LayoutKind.Sequential)]public struct Event{public Point p;public uint data,flags,time;public UIntPtr extra;}
-    [StructLayout(LayoutKind.Sequential)]struct Mouse{public int x,y;public uint data,flags,time;public UIntPtr extra;}
-    [StructLayout(LayoutKind.Sequential)]struct Key{public ushort vk,scan;public uint flags,time;public UIntPtr extra;}
-    [StructLayout(LayoutKind.Explicit)]struct Union{[FieldOffset(0)]public Mouse mouse;[FieldOffset(0)]public Key key;}
-    [StructLayout(LayoutKind.Sequential)]struct Input{public uint type;public Union u;}
+    [StructLayout(LayoutKind.Sequential)]internal struct Mouse{public int x,y;public uint data,flags,time;public UIntPtr extra;}
+    [StructLayout(LayoutKind.Sequential)]internal struct Key{public ushort vk,scan;public uint flags,time;public UIntPtr extra;}
+    [StructLayout(LayoutKind.Explicit)]internal struct Union{[FieldOffset(0)]public Mouse mouse;[FieldOffset(0)]public Key key;}
+    [StructLayout(LayoutKind.Sequential)]internal struct Input{public uint type;public Union u;}
+    // 1.9.2: message loop for the dedicated hook thread
+    [StructLayout(LayoutKind.Sequential)]public struct Msg{public IntPtr hwnd;public uint message;public IntPtr wParam,lParam;public uint time;public Point pt;}
+    [DllImport("user32")]public static extern int GetMessage(out Msg m,IntPtr window,uint min,uint max);
+    [DllImport("user32")]public static extern bool TranslateMessage(ref Msg m);
+    [DllImport("user32")]public static extern IntPtr DispatchMessage(ref Msg m);
+    [DllImport("user32",SetLastError=true)]public static extern bool PostThreadMessage(uint thread,uint message,IntPtr wParam,IntPtr lParam);
+    [DllImport("kernel32")]public static extern uint GetCurrentThreadId();
+    [DllImport("user32")]public static extern bool AllowSetForegroundWindow(int pid);
+    // 1.9.2: process file name without a process snapshot and without exceptions
+    [DllImport("kernel32",SetLastError=true)]static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+    [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool QueryFullProcessImageName(IntPtr process,int flags,StringBuilder name,ref int size);
+    [DllImport("kernel32")]static extern bool CloseHandle(IntPtr handle);
+    public static string ProcessFile(int pid){
+        IntPtr process=OpenProcess(0x1000,false,pid);
+        if(process!=IntPtr.Zero){
+            try{var name=new StringBuilder(1024);int size=name.Capacity;if(QueryFullProcessImageName(process,0,name,ref size))return System.IO.Path.GetFileName(name.ToString(0,size));}
+            catch(Exception){}finally{CloseHandle(process);}
+        }
+        try{using(var p=Process.GetProcessById(pid))return p.ProcessName+".exe";}catch(Exception){return "";}
+    }
     public static UIntPtr Marker=new UIntPtr(0x53444731);
     static readonly int[] modifierKeys={16,17,18,91,92};
     static bool Send(Input[] a){return SendInput((uint)a.Length,a,Marshal.SizeOf(typeof(Input)))==a.Length;}
@@ -44,11 +65,11 @@ static class Native {
         if(String.Equals(chord,"Alt+Right",StringComparison.OrdinalIgnoreCase))return 2;
         return 0;
     }
-    static Input KeyInput(Keys key,bool release){
+    internal static Input KeyInput(Keys key,bool release){
         bool ext=(key>=Keys.Prior&&key<=Keys.Down)||key==Keys.Insert||key==Keys.Delete||key==Keys.LWin||key==Keys.RWin||key==Keys.RMenu||key==Keys.RControlKey;
         return new Input{type=1,u=new Union{key=new Key{vk=(ushort)key,flags=(uint)((release?2:0)|(ext?1:0)),extra=Marker}}};
     }
-    static Keys[] ChordKeys(string chord){
+    internal static Keys[] ChordKeys(string chord){
         Keys[] keys=Settings.Parse(chord);
         for(int i=0;i<keys.Length;i++){
             if(keys[i]==Keys.ControlKey)keys[i]=Keys.LControlKey;
@@ -57,7 +78,7 @@ static class Native {
         }
         return keys;
     }
-    static Keys[] PendingReleases(Keys[] keys,int inserted){
+    internal static Keys[] PendingReleases(Keys[] keys,int inserted){
         int n=keys.Length;int count=Math.Min(inserted,2*n-inserted);
         var result=new Keys[count];
         for(int i=0;i<count;i++)result[i]=keys[count-1-i];
@@ -77,99 +98,200 @@ static class Native {
         return false;
     }
 }
+// 1.9.2: the trail window is reused between gestures and repaints only the changed area.
 class Overlay:Form {
-    public readonly List<Point> Points=new List<Point>();
-    public string Caption="";
-    public Overlay(){FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;BackColor=Color.Magenta;TransparencyKey=BackColor;DoubleBuffered=true;StartPosition=FormStartPosition.Manual;Font=new Font("Malgun Gothic",13,FontStyle.Bold);}
+    readonly List<Point> points=new List<Point>();
+    string caption="";Rectangle captionBox;Size captionSize;
+    readonly Pen pen=new Pen(Color.DodgerBlue,4){LineJoin=LineJoin.Round};
+    public Overlay(){
+        FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;BackColor=Color.Magenta;TransparencyKey=BackColor;StartPosition=FormStartPosition.Manual;Font=new Font("Malgun Gothic",13,FontStyle.Bold);
+        SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.Opaque,true);SetStyle(ControlStyles.OptimizedDoubleBuffer,false);
+    }
     protected override bool ShowWithoutActivation{get{return true;}}
     protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x080800A0;return p;}}
-    protected override void OnPaint(PaintEventArgs e){
-        var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
-        if(Points.Count==0)return;
-        var a=Points.Select(p=>new Point(p.X-Left,p.Y-Top)).ToArray();
-        using(var pen=new Pen(Color.DodgerBlue,4)){pen.LineJoin=LineJoin.Round;if(a.Length>1)g.DrawLines(pen,a);}
-        var last=a[a.Length-1];var size=TextRenderer.MeasureText(Caption,Font);
-        var box=new Rectangle(Math.Max(0,Math.Min(Width-size.Width-16,last.X+18)),Math.Max(0,Math.Min(Height-size.Height-10,last.Y+20)),size.Width+12,size.Height+8);
-        g.FillRectangle(Brushes.MidnightBlue,box);TextRenderer.DrawText(g,Caption,Font,box,Color.White,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+    public void Clear(){points.Clear();caption="";captionBox=Rectangle.Empty;}
+    // Adds screen points and returns nothing; invalidates only the area that changed.
+    public void Append(IList<Point> added,bool replace,string text){
+        bool full=replace&&points.Count>0;
+        if(replace)points.Clear();
+        int from=Math.Max(0,points.Count-1);points.AddRange(added);
+        if(points.Count==0)return;
+        var dirty=Rectangle.Empty;
+        if(!full)for(int i=from;i<points.Count;i++)dirty=Join(dirty,new Rectangle(points[i].X-Left-6,points[i].Y-Top-6,12,12));
+        if(text!=caption)captionSize=TextRenderer.MeasureText(text,Font);
+        var last=new Point(points[points.Count-1].X-Left,points[points.Count-1].Y-Top);
+        var box=new Rectangle(Math.Max(0,Math.Min(Width-captionSize.Width-16,last.X+18)),Math.Max(0,Math.Min(Height-captionSize.Height-10,last.Y+20)),captionSize.Width+12,captionSize.Height+8);
+        if(box!=captionBox||text!=caption){dirty=Join(Join(dirty,captionBox),box);captionBox=box;caption=text;}
+        if(full)Invalidate();else if(!dirty.IsEmpty)Invalidate(dirty);
     }
+    static Rectangle Join(Rectangle a,Rectangle b){return a.IsEmpty?b:b.IsEmpty?a:Rectangle.Union(a,b);}
+    protected override void OnPaintBackground(PaintEventArgs e){}
+    protected override void OnPaint(PaintEventArgs e){
+        var clip=e.ClipRectangle;if(clip.Width<=0||clip.Height<=0)return;
+        if((long)clip.Width*clip.Height>1000000L){Draw(e.Graphics,clip);return;}
+        using(var buffer=BufferedGraphicsManager.Current.Allocate(e.Graphics,clip)){Draw(buffer.Graphics,clip);buffer.Render(e.Graphics);}
+    }
+    void Draw(Graphics g,Rectangle clip){
+        using(var back=new SolidBrush(BackColor))g.FillRectangle(back,clip);
+        if(points.Count==0)return;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        if(points.Count>1){var a=new Point[points.Count];for(int i=0;i<a.Length;i++)a[i]=new Point(points[i].X-Left,points[i].Y-Top);g.DrawLines(pen,a);}
+        if(!captionBox.IsEmpty){g.FillRectangle(Brushes.MidnightBlue,captionBox);TextRenderer.DrawText(g,caption,Font,captionBox,Color.White,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);}
+    }
+    protected override void Dispose(bool disposing){if(disposing){pen.Dispose();var f=Font;base.Dispose(disposing);if(f!=null)f.Dispose();return;}base.Dispose(disposing);}
 }
 class Desktop:ApplicationContext {
-    public Settings Config;
+    public volatile Settings Config;
+    volatile bool paused;
     Overlay overlay;
     readonly System.Windows.Forms.Timer paint=new System.Windows.Forms.Timer{Interval=25};
+    readonly System.Windows.Forms.Timer idle=new System.Windows.Forms.Timer{Interval=15000};
     readonly NotifyIcon tray=new NotifyIcon();
-    Native.Hook callback;IntPtr hook,target;string app;Stroke stroke;bool dirty,moved,paused;Point start;
-    Editor editor; readonly Control dispatch=new Control(); readonly int ownPid=Process.GetCurrentProcess().Id; bool discardRelease;
-    public Desktop(){
+    Editor editor; readonly Control dispatch=new Control(); readonly int ownPid=Process.GetCurrentProcess().Id;
+    RegisteredWaitHandle openWait;
+    // Hook thread state: touched only by the hook thread.
+    Native.Hook callback;IntPtr hook,target;string app;Stroke stroke;bool moved,discardRelease;Point start;
+    Thread hookThread;uint hookThreadId;int hookError;
+    // Trail shared between the hook thread (writer) and the UI thread (reader).
+    readonly object trailLock=new object();
+    readonly List<Point> trailPoints=new List<Point>();
+    bool trailActive,trailTrimmed;int trailGeneration,trailVersion;string trailShape="",trailApp="";
+    int shownGeneration=-1,shownCount,shownVersion=-1;
+    public Desktop(EventWaitHandle open){
         dispatch.CreateControl(); Config=Settings.Load();var menu=new ContextMenuStrip();
         menu.Items.Add("제스처 설정",null,(s,e)=>OpenEditor());
         var pause=new ToolStripMenuItem("일시 정지"){CheckOnClick=true};pause.CheckedChanged+=(s,e)=>{paused=pause.Checked;};menu.Items.Add(pause);
         menu.Items.Add("종료",null,(s,e)=>ExitThread());
         tray.Icon=Ui.AppIcon;tray.Text="StrokeDesk · 마우스 제스처";tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>OpenEditor();
-        callback=OnMouse;hook=Native.SetWindowsHookEx(14,callback,Native.GetModuleHandle(null),0);
-        if(hook==IntPtr.Zero)throw new System.ComponentModel.Win32Exception();
-        tray.Visible=true;paint.Tick+=(s,e)=>{paint.Stop();if(dirty&&overlay!=null&&stroke!=null&&moved&&Config.Trail){dirty=false;
-            var r=Config.Find(app,stroke.Shape);overlay.Caption=stroke.Shape+"  "+(r==null?"미등록":r.Name);
-            if(!overlay.Visible){overlay.Bounds=SystemInformation.VirtualScreen;overlay.Show();}overlay.Invalidate();}};
+        paint.Tick+=(s,e)=>PaintTrail();
+        idle.Tick+=(s,e)=>{idle.Stop();if(overlay!=null&&!overlay.Visible){overlay.Dispose();overlay=null;}};
+        using(var ready=new ManualResetEvent(false)){
+            hookThread=new Thread(HookLoop){IsBackground=true,Name="StrokeDesk hook",Priority=ThreadPriority.AboveNormal};
+            hookThread.Start(ready);ready.WaitOne(5000);
+        }
+        if(hook==IntPtr.Zero)throw new System.ComponentModel.Win32Exception(hookError);
+        tray.Visible=true;
+        if(Settings.Recovered!=null)tray.ShowBalloonTip(6000,"StrokeDesk","설정 파일을 읽을 수 없어 기본 설정으로 시작했습니다. 기존 파일은 "+System.IO.Path.GetFileName(Settings.Recovered)+" 이름으로 보관했습니다.",ToolTipIcon.Warning);
+        if(open!=null)openWait=ThreadPool.RegisterWaitForSingleObject(open,(s,t)=>Post(OpenEditor),null,-1,false);
     }
-    void ReleaseTrail(){paint.Stop();dirty=false;if(overlay!=null){overlay.Dispose();overlay=null;}}
-    void OpenEditor(){if(editor==null||editor.IsDisposed)editor=new Editor(this);editor.Show();editor.Activate();}
+    void HookLoop(object ready){
+        hookThreadId=Native.GetCurrentThreadId();
+        callback=OnMouse;hook=Native.SetWindowsHookEx(14,callback,Native.GetModuleHandle(null),0);
+        if(hook==IntPtr.Zero)hookError=Marshal.GetLastWin32Error();
+        ((ManualResetEvent)ready).Set();
+        if(hook==IntPtr.Zero)return;
+        Native.Msg m;while(Native.GetMessage(out m,IntPtr.Zero,0,0)>0){Native.TranslateMessage(ref m);Native.DispatchMessage(ref m);}
+        Native.UnhookWindowsHookEx(hook);
+    }
+    void Post(Action action){try{if(!dispatch.IsDisposed)dispatch.BeginInvoke(action);}catch(InvalidOperationException){}}
+    void OpenEditor(){if(editor==null||editor.IsDisposed)editor=new Editor(this);editor.Show();if(editor.WindowState==FormWindowState.Minimized)editor.WindowState=FormWindowState.Normal;editor.Activate();}
+    // Runs on the hook thread. Any failure lets the input through instead of breaking the hook.
     IntPtr OnMouse(int code,IntPtr msg,IntPtr data){
         if(code>=0){
-            int m=msg.ToInt32();
-            if(m==0x204)discardRelease=false;
-            if(m==0x205&&discardRelease){discardRelease=false;return new IntPtr(1);}
-            if(stroke!=null&&(m==0x201||m==0x207||m==0x20A||m==0x20B)){stroke=null;ReleaseTrail();discardRelease=true;}
-            if(m==0x204||stroke!=null&&(m==0x200||m==0x205)){
-                var ev=(Native.Event)Marshal.PtrToStructure(data,typeof(Native.Event));
-                if(ev.extra!=Native.Marker){
-                    if(m==0x204 && !paused && Native.GetAsyncKeyState(16)>=0&&Native.GetAsyncKeyState(1)>=0){
-                        target=Native.GetAncestor(Native.WindowFromPoint(ev.p),2);
-                        if(target!=IntPtr.Zero){
-                            int pid;Native.GetWindowThreadProcessId(target,out pid);
-                            if(pid==ownPid)return Native.CallNextHookEx(hook,code,msg,data);
-                            try{using(var p=Process.GetProcessById(pid))app=p.ProcessName+".exe";}catch(ArgumentException){app="";}catch(System.ComponentModel.Win32Exception){app="";}
-                            if(app!=""&&Config.Rules.Any(r=>r.Enabled&&(r.App=="*"||String.Equals(r.App,app,StringComparison.OrdinalIgnoreCase)))){
-                                if(target!=Native.GetForegroundWindow()&&!Native.SetForegroundWindow(target))return Native.CallNextHookEx(hook,code,msg,data);
-                                start=ev.p;stroke=new Stroke(start);moved=false;return new IntPtr(1);
-                            }
-                        }
-                    }else if(stroke!=null){
-                        stroke.Move(ev.p,Config.Distance);
-                        moved|=Math.Max(Math.Abs(ev.p.X-start.X),Math.Abs(ev.p.Y-start.Y))>=Config.Distance;
-                        if(m==0x200&&moved&&Config.Trail){
-                            if(overlay==null){overlay=new Overlay();overlay.Points.Add(start);}
-                            var pts=overlay.Points;Point last=pts[pts.Count-1];if(Math.Abs(last.X-ev.p.X)+Math.Abs(last.Y-ev.p.Y)>3){
-                                if(pts.Count>=1024)pts.RemoveRange(0,256);pts.Add(ev.p);dirty=true;
-                            }
-                            if(dirty&&!paint.Enabled)paint.Start();
-                        }
-                        if(m==0x205){
-                            var rule=Config.Find(app,stroke.Shape);bool click=!moved;IntPtr window=target;string targetApp=app;var point=ev.p;stroke=null;ReleaseTrail();dirty=false;
-                            if(click||(rule!=null&&!String.IsNullOrWhiteSpace(rule.Shortcut)))dispatch.BeginInvoke((Action)(()=>{
-                                if(paused||Native.GetForegroundWindow()!=window)return;
-                                if((click||Settings.Wheel(rule.Shortcut))&&Native.GetAncestor(Native.WindowFromPoint(Cursor.Position),2)!=window)return;
-                                if(!click&&Settings.Edge(rule.Shortcut)){Edges.Run(window,point,rule.Shortcut=="ScrollTop");return;}
-                                if(!(click?Native.Click():Native.Press(window,targetApp,rule.Shortcut)))Feedback();
-                            }));
-                            return new IntPtr(1);
-                        }
-                    }
-                }
-            }
+            try{if(Handle(msg.ToInt32(),data))return new IntPtr(1);}
+            catch(Exception){stroke=null;discardRelease=false;EndTrail();}
         }
         return Native.CallNextHookEx(hook,code,msg,data);
     }
-    void Feedback(){tray.ShowBalloonTip(1500,"StrokeDesk","입력을 전달하지 못했습니다. 보조 키와 창 권한을 확인하세요.",ToolTipIcon.Info);}
-    protected override void ExitThreadCore(){Native.UnhookWindowsHookEx(hook);ReleaseTrail();paint.Dispose();dispatch.Dispose();tray.Visible=false;tray.Dispose();base.ExitThreadCore();}
+    bool Handle(int m,IntPtr data){
+        if(m==0x204)discardRelease=false;
+        if(m==0x205&&discardRelease){discardRelease=false;return true;}
+        if(stroke!=null&&(m==0x201||m==0x207||m==0x20A||m==0x20B)){stroke=null;EndTrail();discardRelease=true;}
+        if(m!=0x204&&(stroke==null||(m!=0x200&&m!=0x205)))return false;
+        var ev=(Native.Event)Marshal.PtrToStructure(data,typeof(Native.Event));
+        if(ev.extra==Native.Marker)return false;
+        var cfg=Config;
+        if(m==0x204){
+            if(stroke!=null){stroke=null;EndTrail();}
+            if(paused||Native.GetAsyncKeyState(16)<0||Native.GetAsyncKeyState(1)<0)return false;
+            target=Native.GetAncestor(Native.WindowFromPoint(ev.p),2);
+            if(target==IntPtr.Zero)return false;
+            int pid;Native.GetWindowThreadProcessId(target,out pid);
+            if(pid==ownPid)return false;
+            app=Native.ProcessFile(pid);
+            if(app==""||!cfg.Rules.Any(r=>r.Enabled&&(r.App=="*"||String.Equals(r.App,app,StringComparison.OrdinalIgnoreCase))))return false;
+            if(target!=Native.GetForegroundWindow()&&!Native.SetForegroundWindow(target))return false;
+            start=ev.p;stroke=new Stroke(start);moved=false;return true;
+        }
+        stroke.Move(ev.p,cfg.Distance);
+        moved|=Math.Max(Math.Abs(ev.p.X-start.X),Math.Abs(ev.p.Y-start.Y))>=cfg.Distance;
+        if(m==0x200){if(moved&&cfg.Trail)AddTrail(ev.p);return false;}
+        var rule=cfg.Find(app,stroke.Shape);bool click=!moved;IntPtr window=target;string targetApp=app;var point=ev.p;
+        stroke=null;EndTrail();
+        if(click||(rule!=null&&!String.IsNullOrWhiteSpace(rule.Shortcut)))Post(()=>Execute(click,rule,window,targetApp,point));
+        return true;
+    }
+    void AddTrail(Point p){
+        bool first=false;
+        lock(trailLock){
+            if(!trailActive){trailActive=true;trailPoints.Clear();trailPoints.Add(start);trailGeneration++;trailApp=app;first=true;}
+            var last=trailPoints[trailPoints.Count-1];
+            if(Math.Abs(last.X-p.X)+Math.Abs(last.Y-p.Y)>3){if(trailPoints.Count>=1024){trailPoints.RemoveRange(0,256);trailTrimmed=true;}trailPoints.Add(p);}
+            trailShape=stroke.Shape;trailVersion++;
+        }
+        if(first)Post(StartTrail);
+    }
+    void EndTrail(){
+        bool was;lock(trailLock){was=trailActive;trailActive=false;trailPoints.Clear();}
+        if(was)Post(HideTrail);
+    }
+    void StartTrail(){idle.Stop();if(!paint.Enabled)paint.Start();PaintTrail();}
+    void PaintTrail(){
+        Point[] added;bool replace;string shape,targetApp;
+        lock(trailLock){
+            if(!trailActive){added=null;replace=false;shape=targetApp="";}
+            else{
+                if(trailGeneration==shownGeneration&&trailVersion==shownVersion&&!trailTrimmed)return;
+                replace=trailGeneration!=shownGeneration||trailTrimmed;trailTrimmed=false;
+                int from=replace?0:Math.Min(shownCount,trailPoints.Count);
+                added=trailPoints.GetRange(from,trailPoints.Count-from).ToArray();
+                shownCount=trailPoints.Count;shownGeneration=trailGeneration;shownVersion=trailVersion;shape=trailShape;targetApp=trailApp;
+            }
+        }
+        if(added==null){HideTrail();return;}
+        var cfg=Config;if(!cfg.Trail)return;
+        var r=cfg.Find(targetApp,shape);
+        if(overlay==null||overlay.IsDisposed)overlay=new Overlay();
+        if(!overlay.Visible){overlay.Clear();overlay.Bounds=SystemInformation.VirtualScreen;}
+        overlay.Append(added,replace,shape+"  "+(r==null?"미등록":r.Name));
+        if(!overlay.Visible)overlay.Show();
+    }
+    void HideTrail(){
+        lock(trailLock){if(trailActive)return;}
+        paint.Stop();shownGeneration=-1;
+        if(overlay!=null){overlay.Hide();overlay.Clear();}
+        idle.Stop();idle.Start();
+    }
+    // Runs on the UI thread after the gesture ends.
+    void Execute(bool click,Rule rule,IntPtr window,string targetApp,Point point){
+        if(paused)return;
+        if(click){if(!Native.Click())Feedback();return;}
+        if(Native.GetForegroundWindow()!=window){Native.SetForegroundWindow(window);if(Native.GetForegroundWindow()!=window){Feedback("대상 창이 바뀌어 제스처를 실행하지 않았습니다.");return;}}
+        if(Settings.Wheel(rule.Shortcut)&&Native.GetAncestor(Native.WindowFromPoint(Cursor.Position),2)!=window)return;
+        if(Settings.Edge(rule.Shortcut)){Edges.Run(window,point,rule.Shortcut=="ScrollTop");return;}
+        if(!Native.Press(window,targetApp,rule.Shortcut))Feedback();
+    }
+    void Feedback(){Feedback("입력을 전달하지 못했습니다. 보조 키와 창 권한을 확인하세요.");}
+    void Feedback(string text){tray.ShowBalloonTip(1500,"StrokeDesk",text,ToolTipIcon.Info);}
+    protected override void ExitThreadCore(){
+        if(openWait!=null)openWait.Unregister(null);
+        if(hookThreadId!=0)Native.PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);
+        if(hookThread!=null)hookThread.Join(2000);
+        paint.Dispose();idle.Dispose();if(overlay!=null)overlay.Dispose();dispatch.Dispose();tray.Visible=false;tray.Dispose();base.ExitThreadCore();
+    }
 }
 static class Program {
-    [STAThread]static void Main(){
+    const string OpenEvent=@"Local\StrokeDesk.v1.Open";
+    [STAThread]static int Main(string[] args){
+        if(args.Length==2&&args[0]=="--check-settings")return Settings.Check(args[1]);
         bool first;using(var mutex=new Mutex(true,@"Local\StrokeDesk.v1",out first)){
-            if(!first)return;
-            try{Native.SetProcessDpiAwarenessContext(new IntPtr(-4));}catch(EntryPointNotFoundException){Native.SetProcessDPIAware();}
-            Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-            try{Application.Run(new Desktop());}catch(Exception e){MessageBox.Show(e.Message,"StrokeDesk 시작 오류");}
+            if(!first){try{Native.AllowSetForegroundWindow(-1);using(var open=EventWaitHandle.OpenExisting(OpenEvent))open.Set();}catch(Exception){}return 0;}
+            using(var open=new EventWaitHandle(false,EventResetMode.AutoReset,OpenEvent)){
+                try{Native.SetProcessDpiAwarenessContext(new IntPtr(-4));}catch(EntryPointNotFoundException){Native.SetProcessDPIAware();}
+                Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                try{Application.Run(new Desktop(open));}catch(Exception e){MessageBox.Show(e.Message,"StrokeDesk 시작 오류");return 1;}
+            }
         }
+        return 0;
     }
 }

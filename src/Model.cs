@@ -42,9 +42,27 @@ public class Settings {
         }
         Version=Math.Max(Version,15);
     }
+    // 1.9.2: set when a damaged settings.xml was kept aside and defaults were used instead.
+    public static string Recovered;
+    static Settings Read(string path){using(var f=File.OpenRead(path)){var s=(Settings)new XmlSerializer(typeof(Settings)).Deserialize(f);if(s==null)throw new InvalidDataException();s.Validate();return s;}}
     public static Settings Load(){
         if(!File.Exists(FileName)) {var fresh=Defaults();fresh.Save();return fresh;}
-        using(var f=File.OpenRead(FileName)){var s=(Settings)new XmlSerializer(typeof(Settings)).Deserialize(f);s.Validate();s.Upgrade();return s;}
+        Settings loaded;
+        try{loaded=Read(FileName);}
+        catch(Exception e){
+            if(e is IOException||e is UnauthorizedAccessException||e is System.Security.SecurityException)throw;
+            string stamp=DateTime.Now.ToString("yyyyMMdd-HHmmss"),backup=Path.Combine(Folder,"settings.broken-"+stamp+".xml");
+            for(int i=2;File.Exists(backup);i++)backup=Path.Combine(Folder,"settings.broken-"+stamp+"-"+i+".xml");
+            File.Copy(FileName,backup);
+            var fresh=Defaults();fresh.Save();Recovered=backup;return fresh;
+        }
+        loaded.Upgrade();return loaded;
+    }
+    // 1.9.2: used by the installer. 0 valid, 2 invalid content, 3 unreadable.
+    public static int Check(string path){
+        try{Read(path);return 0;}
+        catch(IOException){return 3;}catch(UnauthorizedAccessException){return 3;}catch(System.Security.SecurityException){return 3;}
+        catch(Exception){return 2;}
     }
     public void Save(){
         Validate();Directory.CreateDirectory(Folder);
