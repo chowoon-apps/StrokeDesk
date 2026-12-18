@@ -85,7 +85,7 @@ class ModelTests {
         Func<string,string,string,string> release=(tag,asset,body)=>"{\"tag_name\":\""+tag+"\",\"html_url\":\"https://github.com/chowoon-apps/StrokeDesk/releases/tag/"+tag+"\",\"body\":\""+body+"\",\"assets\":[{\"name\":\""+asset+"\",\"size\":75000,\"browser_download_url\":\"https://github.com/x/"+asset+"\",\"digest\":\"sha256:"+hash+"\"}]}";
         var info=Updater.Parse(release("v1.9.4","StrokeDesk.exe","변경 사항\\n\\nSHA256: "+hash));
         Check(info.Version==new Version(1,9,4)&&info.Sha256==hash&&info.Size==75000,"update: release parsed");
-        Check(Updater.IsNewer(info)&&!Updater.IsNewer(Updater.Parse(release("v"+AppInfo.Version,"StrokeDesk.exe","")))&&!Updater.IsNewer(null),"update: newer only");
+        Check(Updater.IsNewer(Updater.Parse(release("v99.0.0","StrokeDesk.exe","")))&&!Updater.IsNewer(Updater.Parse(release("v"+AppInfo.Version,"StrokeDesk.exe","")))&&!Updater.IsNewer(null),"update: newer only");
         Check(!Updater.IsNewer(Updater.Parse(release("v1.9.2","StrokeDesk.exe",""))),"update: older release ignored");
         Reject(()=>Updater.Parse(release("v1.9.4","StrokeDesk-Setup.exe","")),"update: missing StrokeDesk.exe asset");
         Reject(()=>Updater.Parse(release("v1.9.4","StrokeDesk.exe","SHA256: "+other)),"update: conflicting SHA256");
