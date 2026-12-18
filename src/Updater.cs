@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -18,7 +18,7 @@ using System.Windows.Forms;
 // - Replaces only StrokeDesk.exe in the folder it runs from. settings.xml is never touched.
 // - The new EXE starts with --updated <old pid>; if it exits before signalling ready, the old EXE is restored.
 static class AppInfo {
-    public const string Version="1.9.4";
+    public const string Version="1.9.5";
 }
 sealed class UpdateInfo {
     public Version Version;

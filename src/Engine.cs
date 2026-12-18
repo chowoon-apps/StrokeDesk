@@ -122,9 +122,11 @@ class Overlay:Form {
         if(text!=caption)captionSize=TextRenderer.MeasureText(text,Font);
         var last=new Point(points[points.Count-1].X-Left,points[points.Count-1].Y-Top);
         var box=new Rectangle(Math.Max(0,Math.Min(Width-captionSize.Width-16,last.X+18)),Math.Max(0,Math.Min(Height-captionSize.Height-10,last.Y+20)),captionSize.Width+12,captionSize.Height+8);
-        if(box!=captionBox||text!=caption){dirty=Join(Join(dirty,captionBox),box);captionBox=box;caption=text;}
+        if(box!=captionBox||text!=caption){dirty=Join(Join(dirty,Grow(captionBox)),Grow(box));captionBox=box;caption=text;}
         if(full)Invalidate();else if(!dirty.IsEmpty)Invalidate(dirty);
     }
+    // 1.9.5: clear a margin around the caption so no edge pixels are left behind when it moves.
+    static Rectangle Grow(Rectangle r){return r.IsEmpty?r:Rectangle.Inflate(r,3,3);}
     static Rectangle Join(Rectangle a,Rectangle b){return a.IsEmpty?b:b.IsEmpty?a:Rectangle.Union(a,b);}
     protected override void OnPaintBackground(PaintEventArgs e){}
     protected override void OnPaint(PaintEventArgs e){
@@ -137,7 +139,7 @@ class Overlay:Form {
         if(points.Count==0)return;
         g.SmoothingMode=SmoothingMode.AntiAlias;
         if(points.Count>1){var a=new Point[points.Count];for(int i=0;i<a.Length;i++)a[i]=new Point(points[i].X-Left,points[i].Y-Top);g.DrawLines(pen,a);}
-        if(!captionBox.IsEmpty){g.FillRectangle(Brushes.MidnightBlue,captionBox);TextRenderer.DrawText(g,caption,Font,captionBox,Color.White,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.PreserveGraphicsTranslateTransform|TextFormatFlags.PreserveGraphicsClipping);}
+        if(!captionBox.IsEmpty){g.SmoothingMode=SmoothingMode.None;g.FillRectangle(Brushes.MidnightBlue,captionBox);TextRenderer.DrawText(g,caption,Font,captionBox,Color.White,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.PreserveGraphicsTranslateTransform|TextFormatFlags.PreserveGraphicsClipping);}
     }
     protected override void Dispose(bool disposing){if(disposing){pen.Dispose();var f=Font;base.Dispose(disposing);if(f!=null)f.Dispose();return;}base.Dispose(disposing);}
 }
