@@ -137,7 +137,7 @@ class Overlay:Form {
         if(points.Count==0)return;
         g.SmoothingMode=SmoothingMode.AntiAlias;
         if(points.Count>1){var a=new Point[points.Count];for(int i=0;i<a.Length;i++)a[i]=new Point(points[i].X-Left,points[i].Y-Top);g.DrawLines(pen,a);}
-        if(!captionBox.IsEmpty){g.FillRectangle(Brushes.MidnightBlue,captionBox);TextRenderer.DrawText(g,caption,Font,captionBox,Color.White,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);}
+        if(!captionBox.IsEmpty){g.FillRectangle(Brushes.MidnightBlue,captionBox);TextRenderer.DrawText(g,caption,Font,captionBox,Color.White,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.PreserveGraphicsTranslateTransform|TextFormatFlags.PreserveGraphicsClipping);}
     }
     protected override void Dispose(bool disposing){if(disposing){pen.Dispose();var f=Font;base.Dispose(disposing);if(f!=null)f.Dispose();return;}base.Dispose(disposing);}
 }

@@ -82,6 +82,7 @@ class GestureTest:Form {
             Result(a.Contains("key F8"),"gesture → sends F8",String.Join(", ",a));
             Result(!a.Any(x=>x.EndsWith("Right")),"gesture right button not delivered",String.Join(", ",a));
             Result(overlay,"trail window visible while drawing",null);
+            Result(captionBlue>800&&captionText>40,"caption box shows white text inside","box pixels "+captionBlue+", text pixels "+captionText);
             Thread.Sleep(400);Result(!OverlayVisible(),"trail window hidden after release",null);
             Clear();
 
@@ -132,7 +133,22 @@ class GestureTest:Form {
         overlay=false;var p=center;MoveTo(p);Button(0x0008);Thread.Sleep(20);
         foreach(var leg in legs){for(int i=0;i<12;i++){p=new Point(p.X+leg.Width*10,p.Y+leg.Height*10);MoveTo(p);Thread.Sleep(15);}}
         Thread.Sleep(250);overlay=OverlayVisible();
+        captionBlue=0;captionText=0;CheckCaption(p,out captionBlue,out captionText);
         Button(0x0010);
+    }
+    int captionBlue,captionText;
+    // The caption is a MidnightBlue box with white text drawn right-below the cursor.
+    // Counts box pixels and white text pixels inside the box (the test window behind is white, so only pixels inside the box count).
+    static void CheckCaption(Point cursor,out int blue,out int text){
+        var area=new Rectangle(cursor.X,cursor.Y,520,160);
+        using(var bmp=new Bitmap(area.Width,area.Height))
+        using(var g=Graphics.FromImage(bmp)){
+            g.CopyFromScreen(area.Location,Point.Empty,area.Size);
+            int minX=int.MaxValue,minY=int.MaxValue,maxX=-1,maxY=-1;blue=0;
+            for(int y=0;y<bmp.Height;y++)for(int x=0;x<bmp.Width;x++){var c=bmp.GetPixel(x,y);if(Math.Abs(c.R-25)<6&&Math.Abs(c.G-25)<6&&Math.Abs(c.B-112)<8){blue++;if(x<minX)minX=x;if(y<minY)minY=y;if(x>maxX)maxX=x;if(y>maxY)maxY=y;}}
+            text=0;
+            for(int y=minY+1;y<maxY;y++)for(int x=minX+1;x<maxX;x++){var c=bmp.GetPixel(x,y);if(c.R>200&&c.G>200&&c.B>200)text++;}
+        }
     }
     string[] WaitFor(Func<string[],bool> done,int ms){
         var watch=Stopwatch.StartNew();string[] s;
