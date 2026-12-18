@@ -47,7 +47,7 @@ class Editor:Form{
     bool loading;
     const string RunPath=@"Software\Microsoft\Windows\CurrentVersion\Run";
     public Editor(Desktop desktop){
-        host=desktop;Ui.Style(this);Text="StrokeDesk 1.9.2 · 설정";ClientSize=new Size(740,490);MinimumSize=new Size(600,360);
+        host=desktop;Ui.Style(this);Text="StrokeDesk "+AppInfo.Version+" · 설정";ClientSize=new Size(740,490);MinimumSize=new Size(600,360);
         var tabs=new TabControl{Dock=DockStyle.Fill};Controls.Add(tabs);Padding=new Padding(12);
         var gestures=new TabPage("제스처"){BackColor=Color.White,Padding=new Padding(12)};var general=new TabPage("일반 설정"){BackColor=Color.White,Padding=new Padding(16)};tabs.TabPages.Add(gestures);tabs.TabPages.Add(general);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=49,Padding=new Padding(0,5,0,0)};
@@ -107,6 +107,8 @@ class Editor:Form{
         catch(System.Security.SecurityException){boot.Enabled=false;}catch(UnauthorizedAccessException){boot.Enabled=false;}
         boot.Click+=(s,e)=>{try{using(var k=Registry.CurrentUser.CreateSubKey(RunPath)){if(boot.Checked)k.SetValue("StrokeDesk",path);else k.DeleteValue("StrokeDesk",false);}}
             catch(Exception ex){boot.Checked=!boot.Checked;MessageBox.Show(this,ex.Message,"시작 설정");}};
+        flow.Controls.Add(new Label{Text="StrokeDesk 버전 "+AppInfo.Version,AutoSize=true,Margin=new Padding(3,24,3,4)});
+        flow.Controls.Add(Ui.Button("업데이트 확인",(s,e)=>host.CheckUpdate(this)));
     }
 }
 

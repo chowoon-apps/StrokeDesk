@@ -1,0 +1,146 @@
+# v로 시작하는 태그(예: v1.9.3)를 올리거나 Actions에서 [Run workflow]를 누르면
+# GitHub의 Windows 컴퓨터에서 빌드 → 전체 테스트 → 설치 테스트 후 "임시 저장(Draft)" 릴리스를 만듭니다.
+# Draft는 업데이트 버튼에 나타나지 않습니다. 저장소 주인이 GitHub에서 [Publish release]를 눌러야 배포됩니다.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 빌드 (Windows 내장 .NET Framework C# 컴파일러, build.cmd)
+        shell: cmd
+        run: build.cmd
+
+      - name: 버전 확인 (태그로 시작했으면 태그와 일치해야 함)
+        id: ver
+        shell: pwsh
+        run: |
+          $fv = [Version](Get-Item build/StrokeDesk/StrokeDesk.exe).VersionInfo.FileVersion
+          $v = "$($fv.Major).$($fv.Minor).$($fv.Build)"
+          if ('${{ github.ref_type }}' -eq 'tag') {
+            $tag = '${{ github.ref_name }}'.TrimStart('v')
+            if ($tag -ne $v) { throw "EXE 버전 $v 와 태그 $tag 가 다릅니다." }
+          }
+          "tag=v$v" >> $env:GITHUB_OUTPUT
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "릴리스 버전: v$v"
+
+      - name: 자동 테스트 (모델, 설정 검사, 설정 창, 목록 마우스)
+        shell: cmd
+        run: test.cmd
+
+      - name: 실제 마우스 입력 테스트 (제스처, 궤적 창, 짧은 우클릭, 취소, Shift, 중복 실행)
+        shell: pwsh
+        run: |
+          $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          & "$fx\csc.exe" /nologo /codepage:65001 /out:build\GestureTest.exe tests\GestureTest.cs
+          if ($LASTEXITCODE -ne 0) { throw 'GestureTest 컴파일 실패' }
+          $p = Start-Process -FilePath build\GestureTest.exe -ArgumentList "`"$PWD\build\StrokeDesk\StrokeDesk.exe`"" -PassThru -NoNewWindow -RedirectStandardOutput build\gesture.txt
+          $null = $p.Handle
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw '제스처 테스트 시간 초과' }
+          Get-Content build\gesture.txt
+          if ($p.ExitCode -ne 0) { throw "제스처 테스트 실패 (종료 코드 $($p.ExitCode))" }
+
+      - name: 배포 파일 만들기 (포터블 ZIP, 설치 EXE)
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          Copy-Item settings.xml build\StrokeDesk\settings.xml -Force
+          $files = Get-ChildItem build\StrokeDesk -File | ForEach-Object Name
+          if ((($files | Sort-Object) -join ',') -ne 'settings.xml,StrokeDesk.exe') { throw "포터블 폴더에 다른 파일이 있습니다: $files" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory("$PWD\build\StrokeDesk", "$PWD\dist\StrokeDesk-$v-Portable.zip", 'Optimal', $true)
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress | Out-Null }
+          if (-not (Test-Path $nsis)) { $nsis = (Get-Command makensis.exe).Source }
+          & $nsis /V2 "/DVERSION=$v" "/DOUTFILE=$PWD\dist\StrokeDesk-$v-Setup.exe" installer\StrokeDesk.nsi
+          if ($LASTEXITCODE -ne 0) { throw '설치 EXE 만들기 실패' }
+          Copy-Item build\StrokeDesk\StrokeDesk.exe dist\StrokeDesk.exe
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: 설치·업데이트·제거 테스트 (무인 모드)
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          $setup = "$PWD\dist\StrokeDesk-$v-Setup.exe"
+          $dir = "$env:LOCALAPPDATA\Programs\StrokeDesk"
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\StrokeDesk'
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $exeHash = (Get-FileHash dist\StrokeDesk.exe).Hash
+          function Wait-Run($file, $arguments) { $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru; $null = $p.Handle; if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$file 시간 초과" }; Start-Sleep 2; return $p.ExitCode }
+          function Check($ok, $name) { if ($ok) { Write-Host "PASS $name" } else { throw "FAIL $name" } }
+
+          # 1. 새 설치
+          Check ((Wait-Run $setup '/S') -eq 0) '새 설치 종료 코드'
+          Check ((Get-FileHash "$dir\StrokeDesk.exe").Hash -eq $exeHash) '설치된 EXE가 빌드 결과와 같음'
+          Check ((Get-FileHash "$dir\settings.xml").Hash -eq (Get-FileHash settings.xml).Hash) '기본 설정 설치'
+          Check ((Get-ItemProperty $key).DisplayVersion -eq $v) '제거 정보 버전'
+          Check (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\StrokeDesk.lnk") '시작 메뉴 바로가기'
+          Check (-not (Get-ItemProperty $run -Name StrokeDesk -ErrorAction SilentlyContinue)) '자동 시작은 켜지 않음'
+
+          # 2. 업데이트: 사용자 설정 유지, 백업 생성, 포터블 자동 시작 경로를 설치 경로로 교체
+          $custom = (Get-Content "$dir\settings.xml" -Raw -Encoding utf8) -replace '<Distance>24</Distance>', '<Distance>40</Distance>'
+          [IO.File]::WriteAllText("$dir\settings.xml", $custom, (New-Object Text.UTF8Encoding $false))
+          $customHash = (Get-FileHash "$dir\settings.xml").Hash
+          Set-ItemProperty $run -Name StrokeDesk -Value '"C:\Portable\StrokeDesk\StrokeDesk.exe"'
+          Check ((Wait-Run $setup '/S') -eq 0) '업데이트 설치 종료 코드'
+          Check ((Get-FileHash "$dir\settings.xml").Hash -eq $customHash) '업데이트 후 사용자 설정 유지'
+          Check ((Get-FileHash "$dir\settings.backup.xml").Hash -eq $customHash) '업데이트 전 설정 백업'
+          Check ((Get-ItemProperty $run).StrokeDesk -eq "`"$dir\StrokeDesk.exe`"") '자동 시작 경로를 설치 경로로 교체'
+
+          # 3. 제거 (설정 보존)
+          Check ((Wait-Run "$dir\uninstall.exe" '/S') -eq 0) '제거 종료 코드'
+          Start-Sleep 3
+          Check (-not (Test-Path "$dir\StrokeDesk.exe")) '제거 후 EXE 삭제'
+          Check ((Get-FileHash "$dir\settings.xml").Hash -eq $customHash) '제거 시 설정 보존'
+          Check (-not (Test-Path $key)) '제거 정보 삭제'
+          Check (-not (Get-ItemProperty $run -Name StrokeDesk -ErrorAction SilentlyContinue)) '자동 시작 항목 삭제'
+          Check (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\StrokeDesk.lnk")) '바로가기 삭제'
+
+          # 4. 포터블 설정 가져오기: 설치 파일 옆의 settings.xml
+          Remove-Item $dir -Recurse -Force
+          $side = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\side"
+          Copy-Item $setup $side\Setup.exe
+          [IO.File]::WriteAllText("$side\settings.xml", $custom, (New-Object Text.UTF8Encoding $false))
+          Check ((Wait-Run "$side\Setup.exe" '/S') -eq 0) '가져오기 설치 종료 코드'
+          Check ((Get-FileHash "$dir\settings.xml").Hash -eq $customHash) '포터블 설정 가져오기'
+
+          # 5. 손상된 설정 파일은 가져오지 않고 기본 설정으로 설치 (무인 모드에서는 설치 취소)
+          Check ((Wait-Run "$dir\uninstall.exe" '/S /DELETESETTINGS') -eq 0) '설정까지 제거 종료 코드'
+          Start-Sleep 3
+          Check (-not (Test-Path $dir)) '설정까지 제거하면 폴더 삭제'
+          [IO.File]::WriteAllText("$side\settings.xml", '<Settings><Rules>', (New-Object Text.UTF8Encoding $false))
+          Check ((Wait-Run "$side\Setup.exe" '/S') -eq 2) '손상된 설정은 가져오지 않고 설치 취소'
+          Check (-not (Test-Path "$dir\StrokeDesk.exe")) '취소 시 아무것도 설치하지 않음'
+
+      - name: 실행 파일 보관
+        uses: actions/upload-artifact@v4
+        with:
+          name: StrokeDesk-${{ steps.ver.outputs.version }}
+          path: dist/*
+
+      - name: 임시 저장(Draft) 릴리스 만들기
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ steps.ver.outputs.tag }}'
+          $v = '${{ steps.ver.outputs.version }}'
+          gh release view $tag 2>$null; if ($LASTEXITCODE -eq 0) { throw "$tag 릴리스가 이미 있습니다. 버전을 올리세요." }
+          $h = (Get-FileHash dist/StrokeDesk.exe -Algorithm SHA256).Hash
+          $notesFile = "release-notes/$tag.md"
+          $notes = if (Test-Path $notesFile) { Get-Content $notesFile -Raw -Encoding utf8 } else { "StrokeDesk $v" }
+          "$notes`n`nSHA256: $h" | Set-Content -Path notes.md -Encoding utf8
+          gh release create $tag dist/StrokeDesk.exe "dist/StrokeDesk-$v-Portable.zip" "dist/StrokeDesk-$v-Setup.exe" --draft --target $env:GITHUB_SHA --title "StrokeDesk $v" --notes-file notes.md

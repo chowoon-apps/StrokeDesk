@@ -9,4 +9,4 @@ if not defined NSIS for %%P in (makensis.exe) do set "NSIS=%%~$PATH:P"
 if not defined NSIS (echo NSIS 3 makensis.exe is required. Install: winget install NSIS.NSIS & exit /b 1)
 copy /y settings.xml build\StrokeDesk\settings.xml >nul || exit /b 1
 "%NSIS%" /V2 installer\StrokeDesk.nsi || exit /b 1
-echo Built build\StrokeDesk-1.9.2-Setup.exe
+echo Built build\StrokeDesk-*-Setup.exe

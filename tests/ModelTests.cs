@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.IO;
 using System.Drawing;
@@ -79,5 +79,18 @@ class ModelTests {
         Check(Settings.Check(Settings.FileName)==0,"damaged settings: new file is valid");
         Settings.Recovered=null;var again=Settings.Load();Check(again.Rules.Count==12&&Settings.Recovered==null,"valid settings load without recovery");
         foreach(var f in Directory.GetFiles(dir,"check-*.xml").Concat(Directory.GetFiles(dir,"settings.broken-*.xml")))File.Delete(f);
+
+        // 1.9.3 updater: release parsing rules shared with ZipEasy.
+        string hash=new string('a',64),other=new string('b',64);
+        Func<string,string,string,string> release=(tag,asset,body)=>"{\"tag_name\":\""+tag+"\",\"html_url\":\"https://github.com/chowoon-apps/StrokeDesk/releases/tag/"+tag+"\",\"body\":\""+body+"\",\"assets\":[{\"name\":\""+asset+"\",\"size\":75000,\"browser_download_url\":\"https://github.com/x/"+asset+"\",\"digest\":\"sha256:"+hash+"\"}]}";
+        var info=Updater.Parse(release("v1.9.4","StrokeDesk.exe","변경 사항\\n\\nSHA256: "+hash));
+        Check(info.Version==new Version(1,9,4)&&info.Sha256==hash&&info.Size==75000,"update: release parsed");
+        Check(Updater.IsNewer(info)&&!Updater.IsNewer(Updater.Parse(release("v"+AppInfo.Version,"StrokeDesk.exe","")))&&!Updater.IsNewer(null),"update: newer only");
+        Check(!Updater.IsNewer(Updater.Parse(release("v1.9.2","StrokeDesk.exe",""))),"update: older release ignored");
+        Reject(()=>Updater.Parse(release("v1.9.4","StrokeDesk-Setup.exe","")),"update: missing StrokeDesk.exe asset");
+        Reject(()=>Updater.Parse(release("v1.9.4","StrokeDesk.exe","SHA256: "+other)),"update: conflicting SHA256");
+        Reject(()=>Updater.Parse(release("latest","StrokeDesk.exe","")),"update: bad tag");
+        Reject(()=>Updater.Parse(release("v1.9.4","StrokeDesk.exe","").Replace("https://github.com/x/","http://github.com/x/")),"update: http download refused");
+        Check(Updater.Parse(release("v1.9.4","strokedesk.EXE","")).Url!=null,"update: asset name ignores case");
     }
 }

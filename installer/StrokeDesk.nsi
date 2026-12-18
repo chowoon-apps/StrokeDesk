@@ -8,7 +8,7 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !ifndef VERSION
-  !define VERSION "1.9.2"
+  !define VERSION "1.9.3"
 !endif
 !ifndef PAYLOAD
   !define PAYLOAD "..\build\StrokeDesk"

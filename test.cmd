@@ -10,7 +10,7 @@ mkdir "%RUN%\StrokeDesk" || exit /b 1
 mkdir "%RUN%\model" || exit /b 1
 copy /y build\StrokeDesk\StrokeDesk.exe "%RUN%\StrokeDesk\" >nul || exit /b 1
 copy /y settings.xml "%RUN%\StrokeDesk\" >nul || exit /b 1
-"%FX%\csc.exe" /nologo /codepage:65001 /main:ModelTests /out:"%RUN%\model\ModelTests.exe" /lib:"%FX%\WPF" /r:UIAutomationClient.dll /r:UIAutomationTypes.dll /r:WindowsBase.dll src\*.cs tests\ModelTests.cs || exit /b 1
+"%FX%\csc.exe" /nologo /codepage:65001 /main:ModelTests /out:"%RUN%\model\ModelTests.exe" /lib:"%FX%\WPF" /r:UIAutomationClient.dll /r:UIAutomationTypes.dll /r:WindowsBase.dll /r:System.Web.Extensions.dll src\*.cs tests\ModelTests.cs || exit /b 1
 "%FX%\csc.exe" /nologo /codepage:65001 /out:"%RUN%\UiTest.exe" tests\Test.cs || exit /b 1
 "%FX%\csc.exe" /nologo /codepage:65001 /out:"%RUN%\ClickTest.exe" tests\ClickTest.cs || exit /b 1
 "%RUN%\model\ModelTests.exe" || exit /b 1

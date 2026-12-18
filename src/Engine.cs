@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Windows.Forms;
 using System.Threading;
 using System.Text;
+using System.Threading.Tasks;
 
 static class Native {
     public delegate IntPtr Hook(int code,IntPtr msg,IntPtr data);
@@ -157,10 +158,12 @@ class Desktop:ApplicationContext {
     readonly List<Point> trailPoints=new List<Point>();
     bool trailActive,trailTrimmed;int trailGeneration,trailVersion;string trailShape="",trailApp="";
     int shownGeneration=-1,shownCount,shownVersion=-1;
-    public Desktop(EventWaitHandle open){
+    ToolStripMenuItem pauseItem;bool updating;
+    public Desktop(EventWaitHandle open,bool updated){
         dispatch.CreateControl(); Config=Settings.Load();var menu=new ContextMenuStrip();
         menu.Items.Add("제스처 설정",null,(s,e)=>OpenEditor());
-        var pause=new ToolStripMenuItem("일시 정지"){CheckOnClick=true};pause.CheckedChanged+=(s,e)=>{paused=pause.Checked;};menu.Items.Add(pause);
+        menu.Items.Add("업데이트 확인",null,(s,e)=>CheckUpdate(null));
+        var pause=new ToolStripMenuItem("일시 정지"){CheckOnClick=true};pause.CheckedChanged+=(s,e)=>{paused=pause.Checked;};menu.Items.Add(pause);pauseItem=pause;
         menu.Items.Add("종료",null,(s,e)=>ExitThread());
         tray.Icon=Ui.AppIcon;tray.Text="StrokeDesk · 마우스 제스처";tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>OpenEditor();
         paint.Tick+=(s,e)=>PaintTrail();
@@ -171,6 +174,7 @@ class Desktop:ApplicationContext {
         }
         if(hook==IntPtr.Zero)throw new System.ComponentModel.Win32Exception(hookError);
         tray.Visible=true;
+        if(updated)tray.ShowBalloonTip(4000,"StrokeDesk","StrokeDesk "+AppInfo.Version+"(으)로 업데이트했습니다. 제스처 설정은 그대로입니다.",ToolTipIcon.Info);
         if(Settings.Recovered!=null)tray.ShowBalloonTip(6000,"StrokeDesk","설정 파일을 읽을 수 없어 기본 설정으로 시작했습니다. 기존 파일은 "+System.IO.Path.GetFileName(Settings.Recovered)+" 이름으로 보관했습니다.",ToolTipIcon.Warning);
         if(open!=null)openWait=ThreadPool.RegisterWaitForSingleObject(open,(s,t)=>Post(OpenEditor),null,-1,false);
     }
@@ -262,6 +266,30 @@ class Desktop:ApplicationContext {
         if(overlay!=null){overlay.Hide();overlay.Clear();}
         idle.Stop();idle.Start();
     }
+    // 1.9.3: [업데이트 확인] from the tray menu or the settings window.
+    public async void CheckUpdate(IWin32Window owner){
+        if(updating)return;updating=true;
+        try{
+            UpdateInfo info;
+            try{info=await Task.Run(()=>Updater.CheckLatest());}
+            catch(Exception ex){MessageBox.Show(owner,ex.Message,"업데이트 확인",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
+            if(!Updater.IsNewer(info)){MessageBox.Show(owner,"현재 최신 버전을 사용 중입니다.\r\n현재 버전: "+AppInfo.Version+(info!=null?"\r\n배포된 최신 버전: "+info.Tag.TrimStart('v','V'):""),"업데이트 확인");return;}
+            string version=info.Tag.TrimStart('v','V');
+            if(!Updater.FolderWritable()){MessageBox.Show(owner,"새 버전 "+version+"이(가) 있지만 StrokeDesk가 있는 폴더에 쓸 수 없어 업데이트할 수 없습니다.\r\n쓰기 가능한 폴더로 옮기거나 아래 주소에서 직접 내려받으세요.\r\n"+info.PageUrl,"StrokeDesk 업데이트",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
+            string notes=System.Text.RegularExpressions.Regex.Replace(info.Notes,@"(?im)^\s*SHA256\s*[:=].*$","").Trim();
+            if(notes.Length>700)notes=notes.Substring(0,700)+" …";
+            if(MessageBox.Show(owner,"새 버전 "+version+"이(가) 있습니다. (현재 "+AppInfo.Version+")"+(notes.Length>0?"\r\n\r\n"+notes:"")+"\r\n\r\n지금 업데이트할까요? 받은 파일을 검사한 뒤 StrokeDesk가 다시 시작됩니다.\r\n제스처 설정(settings.xml)은 그대로 유지됩니다.","StrokeDesk 업데이트",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            tray.Text="StrokeDesk · 업데이트 내려받는 중";
+            try{
+                await Task.Run(()=>Updater.Download(info,Updater.DownloadPath,null,CancellationToken.None));
+                paused=true;
+                await Task.Run(()=>Updater.ApplyAndLaunch(Updater.DownloadPath));
+                ExitThread();
+            }
+            catch(Exception ex){paused=pauseItem!=null&&pauseItem.Checked;MessageBox.Show(owner,"업데이트 실패: "+ex.Message+"\r\n현재 버전은 그대로 사용할 수 있습니다.","StrokeDesk 업데이트",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+        }
+        finally{updating=false;try{tray.Text="StrokeDesk · 마우스 제스처";}catch(Exception){}}
+    }
     // Runs on the UI thread after the gesture ends.
     void Execute(bool click,Rule rule,IntPtr window,string targetApp,Point point){
         if(paused)return;
@@ -284,12 +312,23 @@ static class Program {
     const string OpenEvent=@"Local\StrokeDesk.v1.Open";
     [STAThread]static int Main(string[] args){
         if(args.Length==2&&args[0]=="--check-settings")return Settings.Check(args[1]);
-        bool first;using(var mutex=new Mutex(true,@"Local\StrokeDesk.v1",out first)){
-            if(!first){try{Native.AllowSetForegroundWindow(-1);using(var open=EventWaitHandle.OpenExisting(OpenEvent))open.Set();}catch(Exception){}return 0;}
+        int updatedFrom;
+        if(!(args.Length==2&&args[0]=="--updated"&&int.TryParse(args[1],out updatedFrom)))updatedFrom=0;
+        bool first;using(var mutex=new Mutex(updatedFrom==0,@"Local\StrokeDesk.v1",out first)){
+            if(updatedFrom==0&&!first){try{Native.AllowSetForegroundWindow(-1);using(var open=EventWaitHandle.OpenExisting(OpenEvent))open.Set();}catch(Exception){}return 0;}
             using(var open=new EventWaitHandle(false,EventResetMode.AutoReset,OpenEvent)){
                 try{Native.SetProcessDpiAwarenessContext(new IntPtr(-4));}catch(EntryPointNotFoundException){Native.SetProcessDPIAware();}
                 Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-                try{Application.Run(new Desktop(open));}catch(Exception e){MessageBox.Show(e.Message,"StrokeDesk 시작 오류");return 1;}
+                Desktop desktop;
+                try{desktop=new Desktop(open,updatedFrom!=0);}catch(Exception e){MessageBox.Show(e.Message,"StrokeDesk 시작 오류");return 1;}
+                if(updatedFrom!=0){
+                    // 1.9.3 update: the old process exits after this signal; then take over the single-instance mutex.
+                    Updater.SignalReady(updatedFrom);
+                    try{mutex.WaitOne(20000);}catch(AbandonedMutexException){}
+                    int old=updatedFrom;ThreadPool.QueueUserWorkItem(_=>Updater.FinishAfterUpdate(old));
+                }
+                else Updater.CleanupLeftovers();
+                try{Application.Run(desktop);}catch(Exception e){MessageBox.Show(e.Message,"StrokeDesk 오류");return 1;}
             }
         }
         return 0;
