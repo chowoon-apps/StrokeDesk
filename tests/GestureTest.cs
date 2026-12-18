@@ -86,6 +86,21 @@ class GestureTest:Form {
             Thread.Sleep(400);Result(!OverlayVisible(),"trail window hidden after release",null);
             Clear();
 
+            // A2: when the caption box moves on, its old place must be fully cleared (no purple edges left).
+            {
+                var q=center;MoveTo(q);Button(0x0008);Thread.Sleep(20);
+                for(int i=0;i<12;i++){q.Offset(10,0);MoveTo(q);Thread.Sleep(15);}
+                Thread.Sleep(300);var first=FindBox(q);
+                for(int i=0;i<20;i++){q.Offset(0,-10);MoveTo(q);Thread.Sleep(15);}
+                for(int i=0;i<10;i++){q.Offset(10,0);MoveTo(q);Thread.Sleep(15);}
+                Thread.Sleep(300);
+                int marks=first.IsEmpty?-1:CountMarks(Rectangle.Inflate(first,3,3));
+                Button(0x0010);
+                Result(!first.IsEmpty,"caption box found",null);
+                Result(marks==0,"old caption place left clean","leftover pixels "+marks+" at "+first);
+                Thread.Sleep(400);Clear();
+            }
+
             // B: ↓→ runs Ctrl+Shift+F9 with left-side modifiers.
             Drag(new[]{new Size(0,1),new Size(1,0)},out overlay);
             var b=WaitFor(l=>l.Any(x=>x.StartsWith("key F9")),2500);
@@ -148,6 +163,26 @@ class GestureTest:Form {
             for(int y=0;y<bmp.Height;y++)for(int x=0;x<bmp.Width;x++){var c=bmp.GetPixel(x,y);if(Math.Abs(c.R-25)<6&&Math.Abs(c.G-25)<6&&Math.Abs(c.B-112)<8){blue++;if(x<minX)minX=x;if(y<minY)minY=y;if(x>maxX)maxX=x;if(y>maxY)maxY=y;}}
             text=0;
             for(int y=minY+1;y<maxY;y++)for(int x=minX+1;x<maxX;x++){var c=bmp.GetPixel(x,y);if(c.R>200&&c.G>200&&c.B>200)text++;}
+        }
+    }
+    // Screen rectangle of the MidnightBlue caption box right-below the cursor, or Empty.
+    static Rectangle FindBox(Point cursor){
+        var area=new Rectangle(cursor.X,cursor.Y,520,160);
+        using(var bmp=new Bitmap(area.Width,area.Height))
+        using(var g=Graphics.FromImage(bmp)){
+            g.CopyFromScreen(area.Location,Point.Empty,area.Size);
+            int minX=int.MaxValue,minY=int.MaxValue,maxX=-1,maxY=-1;
+            for(int y=0;y<bmp.Height;y++)for(int x=0;x<bmp.Width;x++){var c=bmp.GetPixel(x,y);if(Math.Abs(c.R-25)<6&&Math.Abs(c.G-25)<6&&Math.Abs(c.B-112)<8){if(x<minX)minX=x;if(y<minY)minY=y;if(x>maxX)maxX=x;if(y>maxY)maxY=y;}}
+            return maxX<0?Rectangle.Empty:new Rectangle(area.X+minX,area.Y+minY,maxX-minX+1,maxY-minY+1);
+        }
+    }
+    // Pixels that are not the white test window background.
+    static int CountMarks(Rectangle r){
+        using(var bmp=new Bitmap(r.Width,r.Height))
+        using(var g=Graphics.FromImage(bmp)){
+            g.CopyFromScreen(r.Location,Point.Empty,r.Size);int n=0;
+            for(int y=0;y<bmp.Height;y++)for(int x=0;x<bmp.Width;x++){var c=bmp.GetPixel(x,y);if(c.R<235||c.G<235||c.B<235)n++;}
+            return n;
         }
     }
     string[] WaitFor(Func<string[],bool> done,int ms){
