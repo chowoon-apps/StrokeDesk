@@ -2,7 +2,7 @@
 ; Build: makensis installer\StrokeDesk.nsi   (after build.cmd)
 ; Silent: StrokeDesk-<ver>-Setup.exe /S        Uninstall: uninstall.exe /S [/DELETESETTINGS]
 Unicode true
-Target amd64-unicode
+Target x86-unicode
 ManifestDPIAware true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
