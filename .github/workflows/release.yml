@@ -94,6 +94,7 @@ jobs:
           $custom = (Get-Content "$dir\settings.xml" -Raw -Encoding utf8) -replace '<Distance>24</Distance>', '<Distance>40</Distance>'
           [IO.File]::WriteAllText("$dir\settings.xml", $custom, (New-Object Text.UTF8Encoding $false))
           $customHash = (Get-FileHash "$dir\settings.xml").Hash
+          if (-not (Test-Path $run)) { New-Item $run -Force | Out-Null }
           Set-ItemProperty $run -Name StrokeDesk -Value '"C:\Portable\StrokeDesk\StrokeDesk.exe"'
           Check ((Wait-Run $setup '/S') -eq 0) '업데이트 설치 종료 코드'
           Check ((Get-FileHash "$dir\settings.xml").Hash -eq $customHash) '업데이트 후 사용자 설정 유지'
