@@ -147,7 +147,9 @@ class GestureTest:Form {
     void Drag(Size[] legs,out bool overlay){
         overlay=false;var p=center;MoveTo(p);Button(0x0008);Thread.Sleep(20);
         foreach(var leg in legs){for(int i=0;i<12;i++){p=new Point(p.X+leg.Width*10,p.Y+leg.Height*10);MoveTo(p);Thread.Sleep(15);}}
-        Thread.Sleep(250);overlay=OverlayVisible();
+        // The first gesture after start creates the trail window, which can take a moment on a cold start.
+        var appear=Stopwatch.StartNew();Thread.Sleep(250);
+        while(!(overlay=OverlayVisible())&&appear.ElapsedMilliseconds<1500)Thread.Sleep(50);
         captionBlue=0;captionText=0;CheckCaption(p,out captionBlue,out captionText);
         Button(0x0010);
     }
