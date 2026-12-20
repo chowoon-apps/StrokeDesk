@@ -92,5 +92,10 @@ class ModelTests {
         Reject(()=>Updater.Parse(release("latest","StrokeDesk.exe","")),"update: bad tag");
         Reject(()=>Updater.Parse(release("v1.9.4","StrokeDesk.exe","").Replace("https://github.com/x/","http://github.com/x/")),"update: http download refused");
         Check(Updater.Parse(release("v1.9.4","strokedesk.EXE","")).Url!=null,"update: asset name ignores case");
+
+        // 1.9.7 autostart value parsing.
+        Check(Startup.PathOf("\"C:\\Tools 2\\StrokeDesk.exe\" --tray")=="C:\\Tools 2\\StrokeDesk.exe","autostart: quoted path with argument");
+        Check(Startup.PathOf("C:\\Tools\\StrokeDesk.exe /x")=="C:\\Tools\\StrokeDesk.exe","autostart: unquoted path");
+        Check(Startup.PathOf("")==null&&Startup.PathOf(null)==null,"autostart: empty value");
     }
 }

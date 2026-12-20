@@ -41,12 +41,16 @@ static class Native {
     [DllImport("kernel32",SetLastError=true)]static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
     [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool QueryFullProcessImageName(IntPtr process,int flags,StringBuilder name,ref int size);
     [DllImport("kernel32")]static extern bool CloseHandle(IntPtr handle);
-    public static string ProcessFile(int pid){
+    // Full path of a process's EXE, or null.
+    public static string ProcessPath(int pid){
         IntPtr process=OpenProcess(0x1000,false,pid);
-        if(process!=IntPtr.Zero){
-            try{var name=new StringBuilder(1024);int size=name.Capacity;if(QueryFullProcessImageName(process,0,name,ref size))return System.IO.Path.GetFileName(name.ToString(0,size));}
-            catch(Exception){}finally{CloseHandle(process);}
-        }
+        if(process==IntPtr.Zero)return null;
+        try{var name=new StringBuilder(1024);int size=name.Capacity;return QueryFullProcessImageName(process,0,name,ref size)?name.ToString(0,size):null;}
+        catch(Exception){return null;}finally{CloseHandle(process);}
+    }
+    public static string ProcessFile(int pid){
+        string path=ProcessPath(pid);
+        if(path!=null)return System.IO.Path.GetFileName(path);
         try{using(var p=Process.GetProcessById(pid))return p.ProcessName+".exe";}catch(Exception){return "";}
     }
     public static UIntPtr Marker=new UIntPtr(0x53444731);
@@ -349,11 +353,18 @@ static class Program {
         if(args.Length==2&&args[0]=="--check-settings")return Settings.Check(args[1]);
         int updatedFrom;
         if(!(args.Length==2&&args[0]=="--updated"&&int.TryParse(args[1],out updatedFrom)))updatedFrom=0;
+        try{Native.SetProcessDpiAwarenessContext(new IntPtr(-4));}catch(EntryPointNotFoundException){Native.SetProcessDPIAware();}
+        Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         bool first;using(var mutex=new Mutex(updatedFrom==0,@"Local\StrokeDesk.v1",out first)){
-            if(updatedFrom==0&&!first){try{Native.AllowSetForegroundWindow(-1);using(var open=EventWaitHandle.OpenExisting(OpenEvent))open.Set();}catch(Exception){}return 0;}
+            if(updatedFrom==0&&!first){
+                // 1.9.7: an older copy elsewhere is offered for replacement; otherwise open the running copy's settings.
+                var running=Startup.ReplaceOlder();
+                if(running==Startup.Running.Declined)return 0;
+                if(running==Startup.Running.OpenIt){try{Native.AllowSetForegroundWindow(-1);using(var open=EventWaitHandle.OpenExisting(OpenEvent))open.Set();}catch(Exception){}return 0;}
+                try{first=mutex.WaitOne(10000);}catch(AbandonedMutexException){first=true;}
+                if(!first){MessageBox.Show("이전 버전이 아직 종료되지 않았습니다. 잠시 뒤 다시 실행하세요.","StrokeDesk");return 1;}
+            }
             using(var open=new EventWaitHandle(false,EventResetMode.AutoReset,OpenEvent)){
-                try{Native.SetProcessDpiAwarenessContext(new IntPtr(-4));}catch(EntryPointNotFoundException){Native.SetProcessDPIAware();}
-                Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
                 Desktop desktop;
                 try{desktop=new Desktop(open,updatedFrom!=0);}catch(Exception e){MessageBox.Show(e.Message,"StrokeDesk 시작 오류");return 1;}
                 if(updatedFrom!=0){
@@ -362,7 +373,7 @@ static class Program {
                     try{mutex.WaitOne(20000);}catch(AbandonedMutexException){}
                     int old=updatedFrom;ThreadPool.QueueUserWorkItem(_=>Updater.FinishAfterUpdate(old));
                 }
-                else Updater.CleanupLeftovers();
+                else{Updater.CleanupLeftovers();Startup.CheckAutostart();}
                 try{Application.Run(desktop);}catch(Exception e){MessageBox.Show(e.Message,"StrokeDesk 오류");return 1;}
             }
         }

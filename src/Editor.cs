@@ -102,10 +102,10 @@ class Editor:Form{
         var boot=new CheckBox{Text="Windows 로그인 시 실행",AutoSize=true};flow.Controls.Add(trail);flow.Controls.Add(boot);
         distance.ValueChanged+=(s,e)=>{if(!loading&&!Save(host.Config.Rules.ToList(),(int)distance.Value,host.Config.Trail)){loading=true;distance.Value=host.Config.Distance;loading=false;}};
         trail.Click+=(s,e)=>{if(!Save(host.Config.Rules.ToList(),host.Config.Distance,trail.Checked))trail.Checked=host.Config.Trail;};
-        string path="\""+Application.ExecutablePath+"\"";
-        try{using(var k=Registry.CurrentUser.OpenSubKey(RunPath))boot.Checked=k!=null&&String.Equals(k.GetValue("StrokeDesk") as string,path,StringComparison.OrdinalIgnoreCase);}
+        // 1.9.7: also honours (and clears) the on/off switch in Windows Settings > Apps > Startup.
+        try{boot.Checked=Startup.Enabled();}
         catch(System.Security.SecurityException){boot.Enabled=false;}catch(UnauthorizedAccessException){boot.Enabled=false;}
-        boot.Click+=(s,e)=>{try{using(var k=Registry.CurrentUser.CreateSubKey(RunPath)){if(boot.Checked)k.SetValue("StrokeDesk",path);else k.DeleteValue("StrokeDesk",false);}}
+        boot.Click+=(s,e)=>{try{if(boot.Checked)Startup.Enable();else Startup.Disable();}
             catch(Exception ex){boot.Checked=!boot.Checked;MessageBox.Show(this,ex.Message,"시작 설정");}};
         flow.Controls.Add(new Label{Text="StrokeDesk 버전 "+AppInfo.Version,AutoSize=true,Margin=new Padding(3,24,3,4)});
         flow.Controls.Add(Ui.Button("업데이트 확인",(s,e)=>host.CheckUpdate(this)));
