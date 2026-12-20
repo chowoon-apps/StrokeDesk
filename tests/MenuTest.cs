@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -49,8 +49,8 @@ static class MenuTest {
             string page=Path.Combine(work,"page.html");
             File.WriteAllText(page,"<!doctype html><html><head><meta charset='utf-8'><title>SD-A</title></head><body style='margin:0;height:3000px;background:#fff'>"+
                 "<p style='font:20px sans-serif;padding:20px'>StrokeDesk menu test</p><script>"+
-                "addEventListener('popstate',function(){document.title=location.hash=='#b'?'SD-B':'SD-A';});"+
-                "setTimeout(function(){history.pushState({},'','#b');document.title='SD-B';},1500);</script></body></html>",new UTF8Encoding(false));
+                "var n=(+sessionStorage.n||0)+1;sessionStorage.n=n;function t(){document.title=(location.hash=='#b'?'SD-B':'SD-A')+' r'+n;}"+
+                "addEventListener('popstate',t);if(location.hash=='#b')t();else setTimeout(function(){history.pushState({},'','#b');t();},1500);</script></body></html>",new UTF8Encoding(false));
             // StrokeDesk with the default Brave rules for back/forward.
             string sd=Path.Combine(work,"sd");Directory.CreateDirectory(sd);File.Copy(args[0],Path.Combine(sd,"StrokeDesk.exe"));
             File.WriteAllText(Path.Combine(sd,"settings.xml"),
@@ -100,6 +100,20 @@ static class MenuTest {
                 if(left.Count>0){Key(0x1B);Thread.Sleep(300);}
                 if(Title(main).StartsWith("SD-A")){Drag(pagePoint,1,0);WaitTitle(main,"SD-B",3000);}
                 Thread.Sleep(400);
+            }
+            // 3. Menu open, key command (F5 reload is sent as a key, not as a browser command).
+            {
+                string before=Title(main);int loads=int.Parse(System.Text.RegularExpressions.Regex.Match(before,@" r(\d+)").Groups[1].Value);
+                MoveTo(pagePoint);Button(0x0008);Thread.Sleep(40);Button(0x0010);Thread.Sleep(900);
+                Result(Popups(browser,main).Count>0,"context menu opened (key command)",null);
+                var q=new Point(pagePoint.X-150,pagePoint.Y-150);MoveTo(q);Button(0x0008);Thread.Sleep(30);
+                for(int i=0;i<14;i++){q.Offset(0,-10);MoveTo(q);Thread.Sleep(15);}
+                for(int i=0;i<14;i++){q.Offset(0,10);MoveTo(q);Thread.Sleep(15);}
+                Thread.Sleep(200);Button(0x0010);
+                bool reloaded=WaitTitle(main,"SD-B r"+(loads+1)+" ",4000);
+                var left=Popups(browser,main);Dump("after F5 gesture",main,left);
+                Result(reloaded,"menu open, ↑↓ sends F5 to the page",Title(main));
+                Result(left.Count==0,"menu open, ↑↓: menu closed",left.Count+" popup(s) left");
             }
             Result(!desk.HasExited,"StrokeDesk still running",null);
             return failures==0?0:1;

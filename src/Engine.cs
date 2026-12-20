@@ -66,6 +66,38 @@ static class Native {
         if(String.Equals(chord,"Alt+Right",StringComparison.OrdinalIgnoreCase))return 2;
         return 0;
     }
+    // 1.9.6: menus and other non-activating popups (a browser's context menu) belong to the window that owns them.
+    [DllImport("user32")]static extern int GetWindowLong(IntPtr w,int index);
+    [DllImport("user32")]static extern IntPtr GetWindow(IntPtr w,uint cmd);
+    [StructLayout(LayoutKind.Sequential)]struct GuiRect{public int l,t,r,b;}
+    [StructLayout(LayoutKind.Sequential)]struct GuiThreadInfo{public int size,flags;public IntPtr active,focus,capture,menuOwner,moveSize,caret;public GuiRect caretRect;}
+    [DllImport("user32")]static extern bool GetGUIThreadInfo(uint thread,ref GuiThreadInfo info);
+    static bool OwnedPopup(IntPtr w,out IntPtr owner){
+        owner=IntPtr.Zero;
+        if(w==IntPtr.Zero||(GetWindowLong(w,-20)&0x08000000)==0)return false;
+        IntPtr o=GetWindow(w,4);if(o==IntPtr.Zero)return false;
+        owner=GetAncestor(o,2);return owner!=IntPtr.Zero;
+    }
+    // The top-level window a gesture at this point is meant for.
+    public static IntPtr TargetAt(Point p){
+        IntPtr root=GetAncestor(WindowFromPoint(p),2),owner;
+        return OwnedPopup(root,out owner)?owner:root;
+    }
+    // True while the window's thread shows a menu (classic Win32 menu, or a popup that holds the mouse capture).
+    public static bool MenuOpen(IntPtr window){
+        int pid;uint thread=GetWindowThreadProcessId(window,out pid);
+        var info=new GuiThreadInfo{size=Marshal.SizeOf(typeof(GuiThreadInfo))};
+        if(thread==0||!GetGUIThreadInfo(thread,ref info))return false;
+        if((info.flags&(0x4|0x10))!=0)return true;
+        IntPtr owner;return info.capture!=IntPtr.Zero&&info.capture!=window&&OwnedPopup(info.capture,out owner)&&owner==window;
+    }
+    // Closes an open menu with Esc so the following command reaches the window, not the menu.
+    public static void CloseMenu(IntPtr window){
+        for(int i=0;i<3&&MenuOpen(window);i++){
+            Send(new[]{KeyInput(Keys.Escape,false),KeyInput(Keys.Escape,true)});
+            for(int t=0;t<15&&MenuOpen(window);t++)Thread.Sleep(20);
+        }
+    }
     internal static Input KeyInput(Keys key,bool release){
         bool ext=(key>=Keys.Prior&&key<=Keys.Down)||key==Keys.Insert||key==Keys.Delete||key==Keys.LWin||key==Keys.RWin||key==Keys.RMenu||key==Keys.RControlKey;
         return new Input{type=1,u=new Union{key=new Key{vk=(ushort)key,flags=(uint)((release?2:0)|(ext?1:0)),extra=Marker}}};
@@ -210,7 +242,7 @@ class Desktop:ApplicationContext {
         if(m==0x204){
             if(stroke!=null){stroke=null;EndTrail();}
             if(paused||Native.GetAsyncKeyState(16)<0||Native.GetAsyncKeyState(1)<0)return false;
-            target=Native.GetAncestor(Native.WindowFromPoint(ev.p),2);
+            target=Native.TargetAt(ev.p);
             if(target==IntPtr.Zero)return false;
             int pid;Native.GetWindowThreadProcessId(target,out pid);
             if(pid==ownPid)return false;
@@ -297,7 +329,8 @@ class Desktop:ApplicationContext {
         if(paused)return;
         if(click){if(!Native.Click())Feedback();return;}
         if(Native.GetForegroundWindow()!=window){Native.SetForegroundWindow(window);if(Native.GetForegroundWindow()!=window){Feedback("대상 창이 바뀌어 제스처를 실행하지 않았습니다.");return;}}
-        if(Settings.Wheel(rule.Shortcut)&&Native.GetAncestor(Native.WindowFromPoint(Cursor.Position),2)!=window)return;
+        Native.CloseMenu(window);
+        if(Settings.Wheel(rule.Shortcut)&&Native.TargetAt(Cursor.Position)!=window)return;
         if(Settings.Edge(rule.Shortcut)){Edges.Run(window,point,rule.Shortcut=="ScrollTop");return;}
         if(!Native.Press(window,targetApp,rule.Shortcut))Feedback();
     }
