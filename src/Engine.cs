@@ -65,7 +65,8 @@ static class Native {
     [DllImport("user32")]public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32",SetLastError=true)]static extern bool PostMessage(IntPtr window,uint message,IntPtr wParam,IntPtr lParam);
     public static int NavigationCommand(string app,string chord){
-        if(!String.Equals(app,"brave.exe",StringComparison.OrdinalIgnoreCase))return 0;
+        // 1.10: every supported browser takes the browser back/forward command (works even while a menu is open).
+        if(!Settings.IsBrowser(app))return 0;
         if(String.Equals(chord,"Alt+Left",StringComparison.OrdinalIgnoreCase))return 1;
         if(String.Equals(chord,"Alt+Right",StringComparison.OrdinalIgnoreCase))return 2;
         return 0;
@@ -212,7 +213,15 @@ class Desktop:ApplicationContext {
         }
         if(hook==IntPtr.Zero)throw new System.ComponentModel.Win32Exception(hookError);
         tray.Visible=true;
-        if(updated)tray.ShowBalloonTip(4000,"StrokeDesk","StrokeDesk "+AppInfo.Version+"(으)로 업데이트했습니다. 제스처 설정은 그대로입니다.",ToolTipIcon.Info);
+        // 1.10: notices are joined, because a new balloon replaces the one before.
+        var notice=new List<string>();
+        if(updated)notice.Add("StrokeDesk "+AppInfo.Version+"(으)로 업데이트했습니다. 제스처 설정은 그대로입니다.");
+        if(Config.Upgraded&&Config.Rules.Any(r=>r.App==Settings.Browsers))notice.Add("기본 제스처가 이제 모든 브라우저(Chrome, Edge, 웨일 등)에서 동작합니다.");
+        if(Config.AllowNotice)notice.Add("‘허용한 프로그램’ 제스처는 이제 허용 목록에 넣은 프로그램에서만 동작합니다. 설정 > 일반 설정에서 프로그램을 추가하세요.");
+        if(notice.Count>0)tray.ShowBalloonTip(8000,"StrokeDesk",String.Join("\r\n",notice),ToolTipIcon.Info);
+        // The converted settings are written once the start has finished (after an update has been confirmed),
+        // so a rollback to the older version never meets a file it cannot read.
+        if(Config.Upgraded){var converted=Config;Post(()=>{if(Config==converted)try{converted.Save();}catch(Exception){}});}
         if(Settings.Recovered!=null)tray.ShowBalloonTip(6000,"StrokeDesk","설정 파일을 읽을 수 없어 기본 설정으로 시작했습니다. 기존 파일은 "+System.IO.Path.GetFileName(Settings.Recovered)+" 이름으로 보관했습니다.",ToolTipIcon.Warning);
         if(open!=null)openWait=ThreadPool.RegisterWaitForSingleObject(open,(s,t)=>Post(OpenEditor),null,-1,false);
     }
@@ -251,7 +260,8 @@ class Desktop:ApplicationContext {
             int pid;Native.GetWindowThreadProcessId(target,out pid);
             if(pid==ownPid)return false;
             app=Native.ProcessFile(pid);
-            if(app==""||!cfg.Rules.Any(r=>r.Enabled&&(r.App=="*"||String.Equals(r.App,app,StringComparison.OrdinalIgnoreCase))))return false;
+            // 1.10: only programs with a gesture (the program itself, a browser, or one on the allow list).
+            if(!cfg.Covers(app))return false;
             if(target!=Native.GetForegroundWindow()&&!Native.SetForegroundWindow(target))return false;
             start=ev.p;stroke=new Stroke(start);moved=false;return true;
         }

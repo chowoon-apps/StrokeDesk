@@ -58,19 +58,37 @@ jobs:
           Get-Content build\gesture.txt
           if ($p.ExitCode -ne 0) { throw "제스처 테스트 실패 (종료 코드 $($p.ExitCode))" }
 
-      - name: 실제 브라우저 테스트 (Chrome을 brave.exe로 실행, 오른쪽 클릭 메뉴가 열린 상태 포함)
+      - name: 실제 브라우저 테스트 (Brave 역할의 Chrome, Chrome, Edge, Firefox · 오른쪽 클릭 메뉴가 열린 상태 포함)
         shell: pwsh
         run: |
           $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
           & "$fx\csc.exe" /nologo /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:build\MenuTest.exe tests\MenuTest.cs
           if ($LASTEXITCODE -ne 0) { throw 'MenuTest 컴파일 실패' }
-          $chrome = @("$env:ProgramFiles\Google\Chrome\Application", "${env:ProgramFiles(x86)}\Google\Chrome\Application") | Where-Object { Test-Path "$_\chrome.exe" } | Select-Object -First 1
-          if (-not $chrome) { throw 'Chrome이 없어 브라우저 테스트를 할 수 없습니다.' }
-          $p = Start-Process -FilePath build\MenuTest.exe -ArgumentList "`"$PWD\build\StrokeDesk\StrokeDesk.exe`"", "`"$chrome`"" -PassThru -NoNewWindow -RedirectStandardOutput build\menu.txt
-          $null = $p.Handle
-          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw '브라우저 테스트 시간 초과' }
-          Get-Content build\menu.txt
-          if ($p.ExitCode -ne 0) { throw "브라우저 테스트 실패 (종료 코드 $($p.ExitCode))" }
+          function Find-Dir($exe, $dirs) { $dirs | Where-Object { Test-Path (Join-Path $_ $exe) } | Select-Object -First 1 }
+          $chrome = Find-Dir 'chrome.exe' @("$env:ProgramFiles\Google\Chrome\Application", "${env:ProgramFiles(x86)}\Google\Chrome\Application")
+          $edge = Find-Dir 'msedge.exe' @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application", "$env:ProgramFiles\Microsoft\Edge\Application")
+          $firefox = Find-Dir 'firefox.exe' @("$env:ProgramFiles\Mozilla Firefox", "${env:ProgramFiles(x86)}\Mozilla Firefox")
+          $runs = @(
+            @{ name = 'Chrome을 brave.exe로'; dir = $chrome; exe = 'chrome.exe'; extra = '--as-brave' },
+            @{ name = 'Chrome'; dir = $chrome; exe = 'chrome.exe'; extra = '' },
+            @{ name = 'Edge'; dir = $edge; exe = 'msedge.exe'; extra = '' },
+            @{ name = 'Firefox'; dir = $firefox; exe = 'firefox.exe'; extra = '' }
+          )
+          $failed = @()
+          foreach ($r in $runs) {
+            Write-Host "===== $($r.name) ====="
+            if (-not $r.dir) { Write-Host "FAIL $($r.name) 이(가) 테스트 컴퓨터에 없습니다."; $failed += $r.name; continue }
+            $argList = @("`"$PWD\build\StrokeDesk\StrokeDesk.exe`"", "`"$($r.dir)`"", $r.exe)
+            if ($r.extra) { $argList += $r.extra }
+            $log = "build\menu-$($r.exe)$($r.extra).txt"
+            $p = Start-Process -FilePath build\MenuTest.exe -ArgumentList $argList -PassThru -NoNewWindow -RedirectStandardOutput $log
+            $null = $p.Handle
+            if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host "FAIL 시간 초과"; $failed += $r.name; continue }
+            Get-Content $log
+            if ($p.ExitCode -ne 0) { $failed += $r.name }
+            Start-Sleep 2
+          }
+          if ($failed.Count -gt 0) { throw "브라우저 테스트 실패: $($failed -join ', ')" }
 
       - name: 이전 버전 교체·자동 실행 위치 테스트 (실제 1.9.3 파일 사용)
         shell: pwsh

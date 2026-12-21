@@ -139,6 +139,34 @@ class GestureTest:Form {
             string title=null;var watch=Stopwatch.StartNew();
             while(title==null&&watch.ElapsedMilliseconds<5000){title=WindowTitle(t=>t.StartsWith("StrokeDesk ")&&t.Contains("설정"));Thread.Sleep(200);}
             Result(title!=null,"second start opens settings window",title);
+            Result(!desk.HasExited,"StrokeDesk still running after the second start",null);
+
+            // G (1.10): a "허용한 프로그램" gesture runs only in programs on the allow list.
+            string me=Path.GetFileName(Application.ExecutablePath);
+            foreach(bool listed in new[]{false,true}){
+                try{desk.Kill();desk.WaitForExit(5000);}catch(Exception){}
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(exe),"settings.xml"),
+                    "<?xml version=\"1.0\"?>\r\n<Settings xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\r\n"+
+                    "  <Version>16</Version>\r\n  <Distance>24</Distance>\r\n  <Trail>true</Trail>\r\n  <Rules>\r\n"+
+                    "    <Rule><App>*</App><Shape>→</Shape><Name>허용 시험</Name><Shortcut>F8</Shortcut><Enabled>true</Enabled></Rule>\r\n"+
+                    "    <Rule><App>@browsers</App><Shape>←</Shape><Name>뒤로 가기</Name><Shortcut>Alt+Left</Shortcut><Enabled>true</Enabled></Rule>\r\n"+
+                    "  </Rules>\r\n  <Allowed>"+(listed?"<string>"+me+"</string>":"")+"</Allowed>\r\n</Settings>\r\n",new UTF8Encoding(false));
+                desk=Process.Start(new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(exe)});
+                Thread.Sleep(3500);
+                Result(!desk.HasExited,"allow list "+(listed?"with":"without")+" this program: StrokeDesk running",null);
+                MoveTo(center);Button(0x0002);Button(0x0004);Thread.Sleep(300);Clear();
+                Drag(new[]{new Size(1,0)},out overlay);
+                var g=WaitFor(l=>l.Contains("key F8")||l.Contains("up Right"),2500);
+                if(listed){
+                    Result(g.Contains("key F8")&&!g.Any(x=>x.EndsWith("Right")),"listed program: gesture → sends F8",String.Join(", ",g));
+                    Result(overlay,"listed program: trail window shown",null);
+                }else{
+                    Result(!g.Contains("key F8"),"program not on the list: no gesture",String.Join(", ",g));
+                    Result(g.Contains("down Right")&&g.Contains("up Right"),"program not on the list: right drag delivered unchanged",String.Join(", ",g));
+                    Result(!overlay,"program not on the list: no trail window",null);
+                }
+                Thread.Sleep(300);Clear();
+            }
             Result(!desk.HasExited,"StrokeDesk still running at the end",null);
             return 0;
         }

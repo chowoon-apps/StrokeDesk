@@ -8,9 +8,12 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-// Real browser test: Chrome copied and renamed to brave.exe, so StrokeDesk treats it exactly like Brave.
-// Checks gestures with and without the page context menu open, and prints window diagnostics.
-// Usage: MenuTest.exe <StrokeDesk.exe> <Chrome Application folder>   Exit code 0 = all passed.
+// Real browser test. Checks gestures with and without the page context menu open, and prints window diagnostics.
+// StrokeDesk gets a 1.9.7 settings file with the default Brave rules, so the 1.10 conversion to
+// "모든 브라우저" is part of what is tested.
+// Usage: MenuTest.exe <StrokeDesk.exe> <browser folder> <browser exe> [--as-brave]
+//   --as-brave copies the folder and renames the exe to brave.exe (Brave itself is not on the test machine).
+// Exit code 0 = all passed.
 static class MenuTest {
     [StructLayout(LayoutKind.Sequential)]struct MouseInput{public int dx,dy;public uint data,flags,time;public UIntPtr extra;}
     [StructLayout(LayoutKind.Sequential)]struct KeyInput{public ushort vk,scan;public uint flags,time;public UIntPtr extra;}
@@ -33,19 +36,22 @@ static class MenuTest {
     [DllImport("user32")]static extern IntPtr SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32")]static extern bool SetForegroundWindow(IntPtr h);
 
-    static int failures;
+    static int failures;static string processName="brave";
     static void Result(bool ok,string name,string detail){Console.WriteLine((ok?"PASS ":"FAIL ")+name+(ok||detail==null?"":"  ["+detail+"]"));if(!ok)failures++;}
     static void Info(string s){Console.WriteLine("INFO "+s);}
 
     static int Main(string[] args){
         try{SetProcessDpiAwarenessContext(new IntPtr(-4));}catch(Exception){}
-        if(args.Length!=2){Console.WriteLine("usage: MenuTest.exe <StrokeDesk.exe> <Chrome Application folder>");return 2;}
+        if(args.Length<3){Console.WriteLine("usage: MenuTest.exe <StrokeDesk.exe> <browser folder> <browser exe> [--as-brave]");return 2;}
+        bool asBrave=args.Length>3&&args[3]=="--as-brave";string exeName=asBrave?"brave.exe":args[2];
+        bool firefox=String.Equals(exeName,"firefox.exe",StringComparison.OrdinalIgnoreCase);
+        processName=Path.GetFileNameWithoutExtension(exeName);
+        Console.WriteLine("INFO browser "+args[2]+(asBrave?" renamed to brave.exe":""));
         string work=Path.Combine(Path.GetTempPath(),"sd-menu-"+Process.GetCurrentProcess().Id);Directory.CreateDirectory(work);
         Process desk=null;
         try{
-            // Browser renamed to brave.exe.
-            string browserDir=Path.Combine(work,"browser");CopyDir(args[1],browserDir);
-            File.Move(Path.Combine(browserDir,"chrome.exe"),Path.Combine(browserDir,"brave.exe"));
+            string browserDir=args[1];
+            if(asBrave){browserDir=Path.Combine(work,"browser");CopyDir(args[1],browserDir);File.Move(Path.Combine(browserDir,args[2]),Path.Combine(browserDir,"brave.exe"));}
             string page=Path.Combine(work,"page.html");
             File.WriteAllText(page,"<!doctype html><html><head><meta charset='utf-8'><title>SD-A</title></head><body style='margin:0;height:3000px;background:#fff'>"+
                 "<p style='font:20px sans-serif;padding:20px'>StrokeDesk menu test</p><script>"+
@@ -61,10 +67,22 @@ static class MenuTest {
                 "    <Rule><App>brave.exe</App><Shape>↑↓</Shape><Name>새로고침</Name><Shortcut>F5</Shortcut><Enabled>true</Enabled></Rule>\r\n"+
                 "  </Rules>\r\n</Settings>\r\n",new UTF8Encoding(false));
             desk=Process.Start(new ProcessStartInfo(Path.Combine(sd,"StrokeDesk.exe")){UseShellExecute=false,WorkingDirectory=sd});
-            var browser=Process.Start(new ProcessStartInfo(Path.Combine(browserDir,"brave.exe"),
-                "--user-data-dir=\""+Path.Combine(work,"profile")+"\" --no-first-run --no-default-browser-check --disable-sync --disable-extensions --new-window --window-position=120,120 --window-size=1100,800 \""+new Uri(page).AbsoluteUri+"\""){UseShellExecute=false});
+            string profile=Path.Combine(work,"profile"),url=new Uri(page).AbsoluteUri,arguments;
+            if(firefox){
+                Directory.CreateDirectory(profile);
+                File.WriteAllText(Path.Combine(profile,"user.js"),String.Join("\n",new[]{
+                    "user_pref(\"browser.shell.checkDefaultBrowser\", false);","user_pref(\"browser.aboutwelcome.enabled\", false);",
+                    "user_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");","user_pref(\"startup.homepage_welcome_url\", \"\");",
+                    "user_pref(\"startup.homepage_welcome_url.additional\", \"\");","user_pref(\"datareporting.policy.dataSubmissionPolicyBypassNotification\", true);",
+                    "user_pref(\"toolkit.telemetry.reportingpolicy.firstRun\", false);","user_pref(\"browser.tabs.warnOnClose\", false);",
+                    "user_pref(\"trailhead.firstrun.didSeeAboutWelcome\", true);","user_pref(\"app.update.disabledForTesting\", true);",
+                    "user_pref(\"browser.startup.page\", 0);",""}));
+                arguments="-profile \""+profile+"\" -no-remote -new-instance -width 1100 -height 800 \""+url+"\"";
+            }
+            else arguments="--user-data-dir=\""+profile+"\" --no-first-run --no-default-browser-check --disable-sync --disable-extensions --new-window --window-position=120,120 --window-size=1100,800 \""+url+"\"";
+            var browser=Process.Start(new ProcessStartInfo(Path.Combine(browserDir,exeName),arguments){UseShellExecute=false});
             IntPtr main=IntPtr.Zero;var watch=Stopwatch.StartNew();
-            while(watch.ElapsedMilliseconds<30000){main=FindTitle("SD-B");if(main!=IntPtr.Zero)break;Thread.Sleep(300);}
+            while(watch.ElapsedMilliseconds<45000){main=FindTitle("SD-B");if(main!=IntPtr.Zero)break;Thread.Sleep(300);}
             Result(main!=IntPtr.Zero,"browser shows the test page",null);
             if(main==IntPtr.Zero)return 1;
             Thread.Sleep(1500);
@@ -121,7 +139,7 @@ static class MenuTest {
         catch(Exception ex){Console.WriteLine("FAIL exception  ["+ex+"]");return 1;}
         finally{
             try{if(desk!=null&&!desk.HasExited)desk.Kill();}catch(Exception){}
-            foreach(var p in Process.GetProcessesByName("brave")){try{p.Kill();}catch(Exception){}}
+            foreach(var p in Process.GetProcessesByName(processName)){try{p.Kill();}catch(Exception){}}
             Thread.Sleep(1500);
             try{Directory.Delete(work,true);}catch(Exception){}
             Console.WriteLine(failures==0?"Menu tests passed.":"Menu tests failed: "+failures);
