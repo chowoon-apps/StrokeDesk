@@ -191,7 +191,7 @@ class GestureTest:Form {
             g.CopyFromScreen(area.Location,Point.Empty,area.Size);
             int minX=int.MaxValue,minY=int.MaxValue,maxX=-1,maxY=-1;blue=0;
             for(int y=0;y<bmp.Height;y++)for(int x=0;x<bmp.Width;x++){var c=bmp.GetPixel(x,y);if(Math.Abs(c.R-25)<6&&Math.Abs(c.G-25)<6&&Math.Abs(c.B-112)<8){blue++;if(x<minX)minX=x;if(y<minY)minY=y;if(x>maxX)maxX=x;if(y>maxY)maxY=y;}}
-            text=0;
+            text=0;if(maxX<0)return;
             for(int y=minY+1;y<maxY;y++)for(int x=minX+1;x<maxX;x++){var c=bmp.GetPixel(x,y);if(c.R>200&&c.G>200&&c.B>200)text++;}
         }
     }
