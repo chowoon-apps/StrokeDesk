@@ -76,7 +76,9 @@ static class MenuTest {
                     "user_pref(\"startup.homepage_welcome_url.additional\", \"\");","user_pref(\"datareporting.policy.dataSubmissionPolicyBypassNotification\", true);",
                     "user_pref(\"toolkit.telemetry.reportingpolicy.firstRun\", false);","user_pref(\"browser.tabs.warnOnClose\", false);",
                     "user_pref(\"trailhead.firstrun.didSeeAboutWelcome\", true);","user_pref(\"app.update.disabledForTesting\", true);",
-                    "user_pref(\"browser.startup.page\", 0);",""}));
+                    "user_pref(\"browser.startup.page\", 0);",
+                    // The test page adds its history entry without a click; Firefox would skip it on Back otherwise.
+                    "user_pref(\"browser.navigation.requireUserInteraction\", false);",""}));
                 arguments="-profile \""+profile+"\" -no-remote -new-instance -width 1100 -height 800 \""+url+"\"";
             }
             else arguments="--user-data-dir=\""+profile+"\" --no-first-run --no-default-browser-check --disable-sync --disable-extensions --new-window --window-position=120,120 --window-size=1100,800 \""+url+"\"";
