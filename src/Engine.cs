@@ -77,9 +77,21 @@ static class Native {
     [StructLayout(LayoutKind.Sequential)]struct GuiRect{public int l,t,r,b;}
     [StructLayout(LayoutKind.Sequential)]struct GuiThreadInfo{public int size,flags;public IntPtr active,focus,capture,menuOwner,moveSize,caret;public GuiRect caretRect;}
     [DllImport("user32")]static extern bool GetGUIThreadInfo(uint thread,ref GuiThreadInfo info);
+    [DllImport("user32",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr w,StringBuilder name,int size);
+    [DllImport("user32")]static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32")]static extern bool GetWindowRect(IntPtr w,out GuiRect r);
+    delegate bool WindowProc(IntPtr w,IntPtr data);
+    [DllImport("user32")]static extern bool EnumThreadWindows(uint thread,WindowProc proc,IntPtr data);
+    // 1.10: Firefox draws its menus in owned "MozillaDropShadowWindowClass" windows that neither hold the mouse
+    // nor use WS_EX_NOACTIVATE. Small ones are tooltips and are not treated as menus.
+    static bool FirefoxMenu(IntPtr w){
+        var name=new StringBuilder(64);
+        if(GetClassName(w,name,64)==0||name.ToString()!="MozillaDropShadowWindowClass")return false;
+        GuiRect r;return GetWindowRect(w,out r)&&r.r-r.l>=40&&r.b-r.t>=40;
+    }
     static bool OwnedPopup(IntPtr w,out IntPtr owner){
         owner=IntPtr.Zero;
-        if(w==IntPtr.Zero||(GetWindowLong(w,-20)&0x08000000)==0)return false;
+        if(w==IntPtr.Zero||((GetWindowLong(w,-20)&0x08000000)==0&&!FirefoxMenu(w)))return false;
         IntPtr o=GetWindow(w,4);if(o==IntPtr.Zero)return false;
         owner=GetAncestor(o,2);return owner!=IntPtr.Zero;
     }
@@ -94,7 +106,13 @@ static class Native {
         var info=new GuiThreadInfo{size=Marshal.SizeOf(typeof(GuiThreadInfo))};
         if(thread==0||!GetGUIThreadInfo(thread,ref info))return false;
         if((info.flags&(0x4|0x10))!=0)return true;
-        IntPtr owner;return info.capture!=IntPtr.Zero&&info.capture!=window&&OwnedPopup(info.capture,out owner)&&owner==window;
+        IntPtr owner;
+        if(info.capture!=IntPtr.Zero&&info.capture!=window&&OwnedPopup(info.capture,out owner)&&owner==window)return true;
+        bool open=false;
+        EnumThreadWindows(thread,(w,d)=>{
+            if(IsWindowVisible(w)&&FirefoxMenu(w)&&GetAncestor(GetWindow(w,4),2)==window){open=true;return false;}
+            return true;},IntPtr.Zero);
+        return open;
     }
     // Closes an open menu with Esc so the following command reaches the window, not the menu.
     public static void CloseMenu(IntPtr window){
@@ -126,7 +144,9 @@ static class Native {
         if(Settings.Wheel(chord))return WheelInput(chord=="WheelUp"?360:-360,1);
         if(ModifierHeld())return false;
         int command=NavigationCommand(app,chord);
-        if(command!=0)return PostMessage(window,0x319,window,new IntPtr(command<<16));
+        // 1.10: marked as coming from the mouse (FAPPCOMMAND_MOUSE). Firefox ignores the keyboard form without a real key press;
+        // Chromium browsers read only the command.
+        if(command!=0)return PostMessage(window,0x319,window,new IntPtr((command|0x8000)<<16));
         Keys[] keys=ChordKeys(chord);
         var input=new Input[keys.Length*2];
         for(int i=0;i<keys.Length;i++){input[i]=KeyInput(keys[i],false);input[input.Length-1-i]=KeyInput(keys[i],true);}
