@@ -41,6 +41,9 @@ static class UpdateTest {
             var old=Start(exe);Thread.Sleep(3500);
             Result(!old.HasExited,"previous version "+before+" running",null);
 
+            Report("after the previous version started",xml,ref xmlHash);
+            Settings(old,exe);Report("after its settings window opened",xml,ref xmlHash);
+
             // 1. The new version dies while starting: the previous EXE comes back and keeps running.
             Result(Ask(old,exe),"[업데이트 확인] offers the new version",AnyDialog(old));
             Answer(Dialog(old,"지금 업데이트할까요"),6);
@@ -55,7 +58,8 @@ static class UpdateTest {
             Answer(failed,1);Answer(failed,2);Thread.Sleep(1000);
             Result(!old.HasExited,"previous version still running",null);
             Result(File.Exists(exe)&&Hash(exe)==oldHash,"previous EXE restored unchanged",File.Exists(exe)?FileVersion(exe):"missing");
-            Result(Hash(xml)==xmlHash,"settings.xml untouched by the failed update",null);
+            bool same=Hash(xml)==xmlHash;string left=File.ReadAllText(xml);
+            Result(same,"settings.xml untouched by the failed update","schema "+left.Substring(left.IndexOf("<Version>"),21)+", browsers "+Count(left,"@browsers"));
             Result(Files(dir)=="settings.xml,StrokeDesk.exe","no leftover files after the failed update",Files(dir));
 
             // 2. The real update.
@@ -86,6 +90,11 @@ static class UpdateTest {
             Thread.Sleep(500);try{Directory.Delete(dir,true);}catch(Exception){}
             Console.WriteLine(failures==0?"Update tests passed.":"Update tests failed: "+failures);
         }
+    }
+    // The previous version may tidy the file by itself (not part of the update); the comparison starts from that.
+    static void Report(string when,string xml,ref string hash){
+        string now=Hash(xml);if(now!=hash)Console.WriteLine("INFO settings.xml rewritten by the previous version itself "+when);
+        hash=now;
     }
     // Opens the settings window, presses the button and waits for the offer. GitHub limits anonymous requests, so it retries.
     static bool Ask(Process p,string exe){
