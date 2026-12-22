@@ -1,0 +1,48 @@
+# 공개(Publish)한 뒤 실행하는 업데이트 확인입니다. Actions에서 [Run workflow]를 누를 때만 돕니다.
+# 바로 이전 공개 버전을 실행해 [업데이트 확인] → 내려받기 → 교체 → 재시작과, 실패했을 때 되돌리기를 확인합니다.
+# 릴리스를 만들거나 바꾸지 않습니다.
+name: update-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: '시작 버전 (비우면 바로 이전 공개 버전)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 공개된 이전 버전에서 최신 버전으로 업데이트
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ inputs.from }}
+        run: |
+          $repo = '${{ github.repository }}'
+          $latest = gh api "repos/$repo/releases/latest" | ConvertFrom-Json
+          $sha = ($latest.assets | Where-Object name -eq 'StrokeDesk.exe').digest -replace '^sha256:', ''
+          $from = $env:FROM
+          if (-not $from) {
+            $from = (gh api "repos/$repo/releases?per_page=30" | ConvertFrom-Json | Where-Object { -not $_.draft -and -not $_.prerelease -and $_.tag_name -ne $latest.tag_name } |
+              Sort-Object { [version]($_.tag_name.TrimStart('v')) } -Descending | Select-Object -First 1).tag_name
+          }
+          if ($from -notmatch '^v') { $from = "v$from" }
+          Write-Host "$from -> $($latest.tag_name)"
+          New-Item -ItemType Directory -Force build\from | Out-Null
+          gh release download $from --repo $repo --pattern StrokeDesk.exe --dir build\from --clobber
+          if ($LASTEXITCODE -ne 0) { throw "$from 파일을 받지 못했습니다" }
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /out:build\UpdateTest.exe tests\UpdateTest.cs
+          if ($LASTEXITCODE -ne 0) { throw 'UpdateTest 컴파일 실패' }
+          $p = Start-Process -FilePath build\UpdateTest.exe -ArgumentList "`"$PWD\build\from\StrokeDesk.exe`"", $latest.tag_name.TrimStart('v'), $sha, "`"$PWD\settings.xml`"" -PassThru -NoNewWindow -RedirectStandardOutput build\update.txt
+          $null = $p.Handle
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); Get-Content build\update.txt; throw '업데이트 테스트 시간 초과' }
+          Get-Content build\update.txt
+          if ($p.ExitCode -ne 0) { throw "업데이트 테스트 실패 (종료 코드 $($p.ExitCode))" }
